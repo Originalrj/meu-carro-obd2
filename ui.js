@@ -335,8 +335,12 @@ function salvarVeiculos(arr) {
 }
 
 function setIdxAtivo(idx) {
+    const prev = localStorage.getItem("car_active_idx");
     localStorage.setItem("car_active_idx", String(idx));
     localStorage.setItem("car_ultima_data", new Date().toISOString());
+    if (prev !== String(idx) && typeof resetarPerfilSensoresParaVeiculoAtivo === 'function') {
+        try { resetarPerfilSensoresParaVeiculoAtivo(); } catch (e) { console.warn('sensor profile reset', e); }
+    }
 }
 
 // ==========================================

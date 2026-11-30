@@ -178,10 +178,16 @@ function detectarAnomalias() {
     const suporteMap = getSensorSuporteMap();
 
     for (const def of SENSORES_OBD) {
-        // Pula sensores marcados como não suportados pelo veículo
-        if (suporteMap[def.id] && typeof pidSupport !== 'undefined' && pidSupport[def.id] === false) continue;
+        // Só avaliar sensores com leitura real confirmada para este veículo
+        if (typeof sensorStatus !== 'undefined') {
+            if (sensorStatus[def.id] !== 'supported') continue;
+        } else {
+            // Compat: sem sensorStatus, manter comportamento antigo
+            if (suporteMap[def.id] && typeof pidSupport !== 'undefined' && pidSupport[def.id] === false) continue;
+        }
 
-        const valor = leiturasOBD[def.id];
+        const valor = (typeof getSensorValue === 'function') ? getSensorValue(def.id) : leiturasOBD[def.id];
+        if (valor === null || valor === undefined || Number.isNaN(valor)) continue;
         const sev = avaliarSeveridadeSensor(def, valor);
         if (!sev) continue;
 
@@ -206,8 +212,8 @@ function detectarAnomalias() {
                 valor: parseFloat(valor.toFixed(def.decimals)),
                 severidade: sev,
                 tipo: recuperou ? 'recuperacao' : 'anomalia',
-                velocidade: Math.round(leiturasOBD.velocidade || 0),
-                rpm: Math.round(leiturasOBD.rpm || 0)
+                velocidade: (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null,
+                rpm: (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null
             });
 
             if (sev === 'critico') {
@@ -234,6 +240,7 @@ async function renderizarHistoricoAnomalias(force) {
 
     const total = await AnomalyDB.count();
     const recentes = await AnomalyDB.getAll(50);
+    try { window.__copilotoAnomalias = recentes.slice(0, 20).map(x => ({ t: x.t, sensor: x.sensor, label: x.label, valor: x.valor, unit: x.unit, severidade: x.severidade, tipo: x.tipo })); } catch(e) {}
 
     let html = `
         <div class="card" style="padding:12px; margin-bottom:10px;">
@@ -268,7 +275,7 @@ async function renderizarHistoricoAnomalias(force) {
                     <i class="fas ${icone}" style="color:${cor}; width:14px;"></i>
                     <div style="flex:1;">
                         <div style="font-size:11px; font-weight:700; color:#fff;">${a.label}: ${a.valor}${a.unit ? ' ' + a.unit : ''}</div>
-                        <div style="font-size:9px; color:#666;">${hora} · ${a.velocidade || 0} km/h · ${a.rpm || 0} RPM</div>
+                        <div style="font-size:9px; color:#666;">${hora} · ${(a.velocidade === null || a.velocidade === undefined) ? 'N/D' : Math.round(a.velocidade) + ' km/h'} · ${(a.rpm === null || a.rpm === undefined) ? 'N/D' : Math.round(a.rpm) + ' RPM'}</div>
                     </div>
                     <span style="font-size:8px; font-weight:800; color:${cor}; text-transform:uppercase;">${a.tipo === 'recuperacao' ? 'OK' : a.severidade}</span>
                 </div>`;
