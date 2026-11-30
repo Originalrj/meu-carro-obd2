@@ -3,7 +3,7 @@
 // =============================================
 
 // --- MODO SIMULADOR DE DADOS E CONEXÃO REAL ---
-let modoSimulacao = true; 
+let modoSimulacao = false; // NUNCA inicia ligado: somente o botao do usuario liga o simulado
 let simulationIntervalId;
 let pollingTelemetriaId;
 let port;
@@ -31,8 +31,65 @@ let _desconexaoManual = false;
 // quando caminhos de erro/reconexão reatribuem simulationIntervalId sem
 // limpar o anterior (intervalos sobrepostos degradam a UI ao longo do tempo).
 function iniciarSimulacao() {
+    modoSimulacao = true;
+    tipoConexao = null;
     if (simulationIntervalId) clearInterval(simulationIntervalId);
     simulationIntervalId = setInterval(simularDadosOBD, 3000);
+    atualizarBadgeconexao();
+    atualizarBotaoSimulacao();
+    simularDadosOBD(); // primeira amostra imediata, sem esperar 3s
+}
+
+function limparLeiturasSemConexao() {
+    // Volta tudo para unknown/null: nenhum dado ficar "pendurado" quando desligado.
+    try { _initSensorStatus(); } catch(e) {}
+    Object.keys(leiturasOBD).forEach(k => {
+        if (k === 'statusCombustivel' || k === 'statusSistemaComb') leiturasOBD[k] = '--';
+        else if (k === 'statusMIL') leiturasOBD[k] = false;
+        else if (k === 'qtdDTCs') leiturasOBD[k] = 0;
+        else leiturasOBD[k] = null;
+    });
+    try { window.__lastDtcCodes = []; window.__lastDtcScanAt = null; } catch(e) {}
+    const rpmEl = document.getElementById('rpm-num');
+    if (rpmEl) rpmEl.innerText = '--';
+    const rpmFill = document.getElementById('rpm-fill');
+    if (rpmFill) rpmFill.style.strokeDasharray = '0 314';
+}
+
+function pararSimulacao() {
+    if (simulationIntervalId) { clearInterval(simulationIntervalId); simulationIntervalId = null; }
+    modoSimulacao = false;
+    limparLeiturasSemConexao();
+    atualizarBadgeconexao();
+    atualizarBotaoSimulacao();
+}
+
+function atualizarBotaoSimulacao() {
+    const btn = document.getElementById('btn-toggle-simulacao');
+    if (!btn) return;
+    btn.innerHTML = modoSimulacao
+        ? '<i class="fas fa-power-off"></i> Desligar simulado'
+        : '<i class="fas fa-flask"></i> Ligar simulado';
+    btn.classList.toggle('active', modoSimulacao);
+    const bloqueado = !!tipoConexao && !modoSimulacao;
+    btn.style.opacity = bloqueado ? '0.45' : '1';
+    btn.title = bloqueado ? 'Desconecte o OBD2 antes de ligar o simulado' : 'Dados simulados NAO sao reais';
+}
+
+// Unico ponto de entrada do botao: liga/desliga explicitamente a simulacao.
+function toggleSimulacao() {
+    if (modoSimulacao) {
+        pararSimulacao();
+        showToast('Simulado desligado. Nenhum dado sera exibido ate ligar novamente.', 'info');
+        return;
+    }
+    if (tipoConexao) {
+        showToast('Desconecte o OBD2 antes de ligar o simulado.', 'warning');
+        return;
+    }
+    if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
+    iniciarSimulacao();
+    showToast('Simulado LIGADO — os dados exibidos NAO sao reais.', 'warning', 6000);
 }
 
 // Escapa texto para uso em innerHTML e atributos HTML — evita XSS com dados
@@ -58,11 +115,16 @@ function atualizarBadgeconexao() {
             el.style.borderColor = 'rgba(255,255,255,0.15)';
             el.style.color = '#94a3b8';
             el.style.fontWeight = '400';
-        } else {
+        } else if (tipoConexao) {
             el.innerHTML = '<i class="fas fa-satellite-dish"></i> AO VIVO';
             el.style.borderColor = 'var(--accent)';
             el.style.color = 'var(--accent)';
             el.style.fontWeight = '800';
+        } else {
+            el.innerHTML = '<i class="fas fa-power-off"></i> Desligado';
+            el.style.borderColor = 'rgba(255,255,255,0.12)';
+            el.style.color = '#64748b';
+            el.style.fontWeight = '400';
         }
     }
     if (elTipo) {
@@ -70,11 +132,15 @@ function atualizarBadgeconexao() {
             elTipo.innerHTML = '<i class="fas fa-vial"></i> Dados simulados';
             elTipo.style.borderColor = 'rgba(255,255,255,0.15)';
             elTipo.style.color = '#94a3b8';
-        } else {
+        } else if (tipoConexao) {
             const tipo = tipoConexao === 'ble' ? 'Bluetooth' : 'Serial USB';
             elTipo.innerHTML = `<i class="fas fa-satellite-dish"></i> ${tipo}`;
             elTipo.style.borderColor = 'rgba(0,242,255,0.2)';
             elTipo.style.color = 'var(--accent)';
+        } else {
+            elTipo.innerHTML = '<i class="fas fa-power-off"></i> Ligue o simulado ou conecte o ELM327';
+            elTipo.style.borderColor = 'rgba(255,255,255,0.12)';
+            elTipo.style.color = '#64748b';
         }
     }
 }
@@ -82,6 +148,7 @@ function atualizarBadgeconexao() {
 function setModoSimulacao(valor) {
     modoSimulacao = valor;
     atualizarBadgeconexao();
+    atualizarBotaoSimulacao();
 }
 let bleBuffer = '';
 let bleDevice = null;
@@ -1213,8 +1280,7 @@ async function conectarVeiculoReal() {
 
             await inicializarPainelReal();
 
-            document.getElementById('btn-obd-sim').classList.remove('active');
-            document.getElementById('btn-obd-real').classList.add('active');
+            atualizarBotaoSimulacao();
             const obdModeStat = document.querySelector('.header-stats .stat-mini:nth-child(2)');
             if (obdModeStat) obdModeStat.innerHTML = '<i class="fas fa-satellite-dish"></i> Conectado';
             const connectButton = document.getElementById('btn-conectar-carro');
@@ -1223,10 +1289,8 @@ async function conectarVeiculoReal() {
         } catch (error) {
             console.error("Erro ao conectar ou configurar a porta serial:", error);
             alert("Erro ao conectar ao ELM327: " + error.message);
-            modoSimulacao = true;
             tipoConexao = null;
-            atualizarBadgeconexao();
-            iniciarSimulacao();
+            pararSimulacao();
             const btnConnect = document.getElementById('btn-conectar-carro');
             if (btnConnect) {
                 btnConnect.innerText = "CONECTAR AO CARRO (ELM327)";
@@ -1236,12 +1300,10 @@ async function conectarVeiculoReal() {
             }
             const obdModeStat = document.querySelector('.header-stats .stat-mini:nth-child(2)');
             if (obdModeStat) {
-                obdModeStat.innerHTML = '<i class="fas fa-satellite-dish"></i> Simulado';
+                obdModeStat.innerHTML = '<i class="fas fa-power-off"></i> Desligado';
                 obdModeStat.style.borderColor = "";
                 obdModeStat.style.color = "";
             }
-            document.getElementById('btn-obd-sim').classList.add('active');
-            document.getElementById('btn-obd-real').classList.remove('active');
         }
     } else {
         alert("Seu navegador não suporta a Web Serial API. Por favor, use Chrome ou Edge.");
@@ -1361,12 +1423,10 @@ async function conectarVeiculoBluetooth() {
         } else {
             showToast("Erro ao conectar Bluetooth: " + error.message, "error");
         }
-        modoSimulacao = true;
         tipoConexao = null;
         bleCharacteristic = null;
         bleTxCharacteristic = null;
-        atualizarBadgeconexao();
-        iniciarSimulacao();
+        pararSimulacao();
         atualizarUIDesconectado();
     }
 }
@@ -1403,7 +1463,7 @@ function onBleNotification(event) {
 function onBleDisconnect() {
     // Evita execução dupla: desconectarVeiculo() chama onBleDisconnect() direto E
     // gatt.disconnect() dispara 'gattserverdisconnected' → onBleDisconnect de novo.
-    if (tipoConexao === null && modoSimulacao) {
+    if (tipoConexao === null) {
         _desconexaoManual = false;
         return;
     }
@@ -1411,24 +1471,22 @@ function onBleDisconnect() {
     flushKmPendente();
     const manual = _desconexaoManual;
     _desconexaoManual = false;
-    const estavaConectado = (tipoConexao !== null) || !modoSimulacao;
+    const estavaConectado = tipoConexao !== null;
     AGXLogger.bleDisconnect("Dispositivo Bluetooth desconectado", { manual });
 
-    modoSimulacao = true;
     tipoConexao = null;
     bleCharacteristic = null;
     bleTxCharacteristic = null;
     bleDevice = null;
-    atualizarBadgeconexao();
     if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
-    iniciarSimulacao();
+    pararSimulacao();
     atualizarUIDesconectado();
 
     if (estavaConectado && !manual) {
-        AGXLogger.log('CONEXAO_PERDIDA', 'Conexão OBD perdida inesperadamente — modo SIMULADO ativado (dados NÃO são reais)');
-        showToast("⚠️ CONEXÃO PERDIDA — agora exibindo DADOS SIMULADOS (não reais). Reconecte para voltar ao real.", "danger", 9000);
+        AGXLogger.log('CONEXAO_PERDIDA', 'Conexão OBD perdida — nenhum dado exibido ate reconectar ou ligar o simulado');
+        showToast("⚠️ CONEXÃO PERDIDA — nenhum dado será exibido até reconectar ou ligar o simulado.", "danger", 9000);
     } else if (manual) {
-        showToast("Desconectado. Modo simulado ativado.", "info");
+        showToast("Desconectado. Nenhum dado será exibido até reconectar ou ligar o simulado.", "info");
     }
 }
 
@@ -1457,8 +1515,7 @@ function atualizarUIConectado() {
         badge.style.borderColor = "var(--success)";
         badge.style.color = "var(--success)";
     }
-    document.getElementById('btn-obd-sim').classList.remove('active');
-    document.getElementById('btn-obd-real').classList.add('active');
+    atualizarBotaoSimulacao();
     const connectButton = document.getElementById('btn-conectar-carro');
     if (connectButton) connectButton.classList.add('hidden');
 }
@@ -1473,14 +1530,8 @@ function atualizarUIDesconectado() {
     }
     const btnDisconnect = document.getElementById('btn-desconectar-carro');
     if (btnDisconnect) btnDisconnect.classList.add('hidden');
-    const obdModeStat = document.querySelector('.header-stats .stat-mini:nth-child(2)');
-    if (obdModeStat) {
-        obdModeStat.innerHTML = '<i class="fas fa-satellite-dish"></i> Simulado';
-        obdModeStat.style.borderColor = "";
-        obdModeStat.style.color = "";
-    }
-    document.getElementById('btn-obd-sim').classList.add('active');
-    document.getElementById('btn-obd-real').classList.remove('active');
+    atualizarBadgeconexao();
+    atualizarBotaoSimulacao();
 }
 
 async function inicializarPainelReal() {
@@ -1490,6 +1541,7 @@ async function inicializarPainelReal() {
     try {
         modoSimulacao = false;
         atualizarBadgeconexao();
+        atualizarBotaoSimulacao();
         clearInterval(simulationIntervalId);
         if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
 
@@ -1699,14 +1751,13 @@ async function readLoop() {
         }
     }
     if (!modoSimulacao && tipoConexao === 'serial') {
-        console.log("Conexão serial perdida. Retornando ao modo de simulação.");
+        console.log("Conexão serial perdida. Nenhum dado sera exibido ate reconectar ou ligar o simulado.");
         AGXLogger.serialDisconnect("Conexão serial perdida");
-        modoSimulacao = true;
         tipoConexao = null;
-        atualizarBadgeconexao();
-        if (pollingTelemetriaId) clearInterval(pollingTelemetriaId);
-        iniciarSimulacao();
+        if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
+        pararSimulacao();
         atualizarUIDesconectado();
+        showToast("Conexão serial perdida. Ligue o simulado ou reconecte para ver dados.", "danger", 8000);
     }
 }
 
@@ -2692,30 +2743,15 @@ function parseObdResponse(response, pidCtx) {
     RenderTick.marcar();
 }
 
-// Alterna entre modo simulado e modo real (hardware conectado)
+// Compatibilidade com chamadas antigas: agora o unico controle e o botao de simulacao.
 function toggleObdMode(isSimulated) {
-    document.getElementById('btn-obd-sim').classList.toggle('active', isSimulated);
-    document.getElementById('btn-obd-real').classList.toggle('active', !isSimulated);
-
-    if (isSimulated && !modoSimulacao) {
-        if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
-        modoSimulacao = true;
-        tipoConexao = null;
-        atualizarBadgeconexao();
-        iniciarSimulacao();
-        showToast("Modo simulado ativado.", "info");
-    } else if (!isSimulated && modoSimulacao) {
-        if (!bleCharacteristic && !tipoConexao) {
-            showToast("Nenhum adaptador conectado. Use Conectar para vincular.", "error");
-            document.getElementById('btn-obd-sim').classList.add('active');
-            document.getElementById('btn-obd-real').classList.remove('active');
-            return;
-        }
-        clearInterval(simulationIntervalId);
-        modoSimulacao = false;
-        atualizarBadgeconexao();
-        inicializarPainelReal();
-        showToast("Modo real ativado.", "success");
+    if (isSimulated) {
+        if (!modoSimulacao) toggleSimulacao();
+    } else if (modoSimulacao) {
+        pararSimulacao();
+        showToast("Simulado desligado. Use Conectar ao carro para dados reais.", "info");
+    } else {
+        showToast("Use Conectar ao carro para vincular o hardware.", "info");
     }
 }
 

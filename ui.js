@@ -783,7 +783,11 @@ function popularDatalistManutencao() {
 // Inicialização do App e Verificação de Dados Dinâmicos
 document.addEventListener("DOMContentLoaded", async () => {
     try {
-        if (typeof iniciarSimulacao === 'function') iniciarSimulacao(); else { if (simulationIntervalId) clearInterval(simulationIntervalId); simulationIntervalId = setInterval(simularDadosOBD, 3000); }
+        // App SEMPRE inicia desligado: nenhum dado simulado aparece ate o usuario ligar.
+        if (typeof pararSimulacao === 'function') pararSimulacao();
+        else if (typeof simulationIntervalId !== 'undefined' && simulationIntervalId) { clearInterval(simulationIntervalId); simulationIntervalId = null; }
+        if (typeof atualizarBadgeconexao === 'function') atualizarBadgeconexao();
+        if (typeof atualizarBotaoSimulacao === 'function') atualizarBotaoSimulacao();
         carregarRegistrosManutencao();
         if (typeof carregarAbastecimentos === 'function') carregarAbastecimentos();
         popularDatalistManutencao();
