@@ -3226,13 +3226,63 @@ function enderecoDoPosto(t) {
     return [via, bairro, cidade].filter(Boolean).join(' — ');
 }
 
+// Bandeiras conhecidas: cor + sigla para um "logo" simples, sem depender de imagem externa.
+const BANDEIRAS_POSTOS = [
+    { chaves: ['ipiranga'], nome: 'Ipiranga', cor: '#0033a0', sigla: 'IPI' },
+    { chaves: ['shell'], nome: 'Shell', cor: '#d52b1e', sigla: 'SHELL' },
+    { chaves: ['petrobras', 'br mania', 'br gasoline', 'br '], nome: 'Petrobras/BR', cor: '#006c3b', sigla: 'BR' },
+    { chaves: ['ale'], nome: 'Ale', cor: '#0057b8', sigla: 'ALE' },
+    { chaves: ['raizen', 'raízen'], nome: 'Raízen', cor: '#7a1fa2', sigla: 'RAI' },
+    { chaves: ['texaco'], nome: 'Texaco', cor: '#111827', sigla: 'TEX' },
+    { chaves: ['esso', 'exxon'], nome: 'Esso/Exxon', cor: '#0066b2', sigla: 'ESSO' },
+    { chaves: ['gulf'], nome: 'Gulf', cor: '#0ea5e9', sigla: 'GULF' },
+    { chaves: ['total'], nome: 'Total', cor: '#dc2626', sigla: 'TOT' },
+    { chaves: ['mobil'], nome: 'Mobil', cor: '#1d4ed8', sigla: 'MOB' },
+    { chaves: ['pdvsa'], nome: 'PDVSA', cor: '#0f766e', sigla: 'PDV' },
+    { chaves: ['copec'], nome: 'Copec', cor: '#b91c1c', sigla: 'COP' },
+    { chaves: ['ypf'], nome: 'YPF', cor: '#2563eb', sigla: 'YPF' },
+    { chaves: ['primavera'], nome: 'Primavera', cor: '#65a30d', sigla: 'PRI' },
+    { chaves: ['frango assado'], nome: 'Frango Assado', cor: '#ea580c', sigla: 'FRG' },
+    { chaves: ['graal'], nome: 'Graal', cor: '#b45309', sigla: 'GRA' },
+    { chaves: ['localiza'], nome: 'Localiza', cor: '#ca8a04', sigla: 'LOC' },
+    { chaves: ['petrocampo'], nome: 'Petrocampo', cor: '#0891b2', sigla: 'PCP' }
+];
+
+function bandeiraPostoInfo(marca) {
+    const txt = String(marca || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    for (const b of BANDEIRAS_POSTOS) {
+        if (b.chaves.some(k => txt.includes(k))) return b;
+    }
+    return {
+        nome: String(marca || ''),
+        cor: '#0a7c8a',
+        sigla: (String(marca || '').trim().slice(0, 3).toUpperCase() || 'GAS')
+    };
+}
+
+function badgeBandeiraHtml(marca, compacto) {
+    if (!marca) {
+        return compacto
+            ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">Bandeira: não informada no mapa</div>`
+            : `<div style="font-size:10px; color:#888; margin-top:3px;">Bandeira: não informada no mapa</div>`;
+    }
+    const b = bandeiraPostoInfo(marca);
+    const size = compacto
+        ? 'font-size:9px; padding:2px 7px;'
+        : 'font-size:11px; padding:3px 10px;';
+    const letter = compacto ? 'font-size:8px' : 'font-size:9px';
+    return `<span style="display:inline-flex; align-items:center; gap:5px; margin-top:3px; border-radius:999px; ${size} background:${b.cor}1f; border:1px solid ${b.cor}66; color:${b.cor}; font-weight:700; max-width:100%;">
+        <span style="display:inline-flex; align-items:center; justify-content:center; min-width:14px; padding:1px 3px; border-radius:4px; background:${b.cor}; color:#fff; ${letter}; letter-spacing:.3px;">${escapeHtml(b.sigla)}</span>
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${compacto ? escapeHtml(marca) : 'Bandeira: ' + escapeHtml(marca)}</span>
+    </span>`;
+}
+
 function normalizarPosto(el, origemLat, origemLng) {
     const t = el.tags || {};
     const lat = (el.lat != null) ? el.lat : (el.center && el.center.lat);
     const lng = (el.lon != null) ? el.lon : (el.center && el.center.lon);
     if (lat == null || lng == null) return null;
-    const marca = t.brand || t.operator || t['brand:pt'] || '';
-    const bandeira = marca || (t.name && t.name !== 'Posto' ? '' : '');
+    const marca = t.brand || t.operator || t['brand:pt'] || t.network || '';
     return {
         id: `${el.type}/${el.id}`,
         lat, lng,
@@ -3249,43 +3299,67 @@ function normalizarPosto(el, origemLat, origemLng) {
 
 
 function _normPostoNome(nome) {
-    return String(nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    return String(nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\b(posto|postos|auto|combustiveis|combustivel|servicos|de|do|da|the)\b/g, ' ')
+        .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function _abastecimentosUsuario() {
+    try {
+        if (typeof abastecimentos !== 'undefined' && Array.isArray(abastecimentos) && abastecimentos.length) return abastecimentos;
+        const chave = (typeof chaveV === 'function') ? chaveV('abastecimentos') : 'car_abastecimentos';
+        const dados = JSON.parse(localStorage.getItem(chave) || '[]');
+        return Array.isArray(dados) ? dados : [];
+    } catch (e) { return []; }
 }
 
 function ultimoPrecoRegistradoPosto(posto) {
     const alvoNome = _normPostoNome(posto && (posto.nome || posto));
-    const alvoMarca = _normPostoNome(posto && posto.marca);
+    const alvoMarca = _normPostoNome(posto && (posto.marca || posto.bandeira));
+    const tokensMarca = new Set(alvoMarca.split(' ').filter(x => x.length >= 3));
+    const tokensAlvo = new Set(alvoNome.split(' ').filter(x => x.length >= 3));
     if (!alvoNome && !alvoMarca) return null;
-    let lista = [];
-    try {
-        if (typeof getAbastecimentos === 'function') lista = getAbastecimentos() || [];
-        else {
-            const chave = (typeof chaveV === 'function') ? chaveV('abastecimentos') : 'car_abastecimentos';
-            lista = JSON.parse(localStorage.getItem(chave) || '[]');
-        }
-    } catch (e) { lista = []; }
-    if (!Array.isArray(lista) || !lista.length) return null;
 
-    // prefer exact/contains name match; fallback to brand match
+    const lista = _abastecimentosUsuario();
+    if (!lista.length) return null;
+
     let melhor = null;
     let melhorScore = 0;
+    const porBandeira = [];
+
     for (const a of lista) {
         const nomeA = _normPostoNome(a && a.posto);
-        if (!nomeA) continue;
         const preco = a && (a.precoLitro != null ? a.precoLitro : a.preco);
         if (preco == null || preco === '' || isNaN(Number(preco)) || Number(preco) <= 0) continue;
+        const tokensA = new Set(nomeA.split(' ').filter(x => x.length >= 3));
+        const overlapEspecifico = [...tokensA].filter(x => tokensAlvo.has(x) && !tokensMarca.has(x)).length;
         let score = 0;
-        if (alvoNome && nomeA === alvoNome) score = 3;
-        else if (alvoNome && (nomeA.includes(alvoNome) || alvoNome.includes(nomeA))) score = 2;
-        else if (alvoMarca && nomeA.includes(alvoMarca)) score = 1;
-        if (score === 0) continue;
+        if (alvoNome && nomeA === alvoNome) score = 5;
+        else if (alvoNome && (nomeA.includes(alvoNome) || alvoNome.includes(nomeA))) score = 4;
+        else if (overlapEspecifico >= 2) score = 3;
+        else if (alvoMarca && nomeA.includes(alvoMarca)) score = 2;
+        else if (overlapEspecifico === 1) score = 1;
         const t = a.data ? new Date(a.data).getTime() : 0;
-        if (!melhor || score > melhorScore || (score === melhorScore && t > melhor._t)) {
-            melhor = { preco: Number(preco), data: a.data || null, combustivel: a.combustivel || a.tipo || '', posto: a.posto || '', _t: t };
+        const item = {
+            preco: Number(preco), data: a.data || null,
+            combustivel: a.combustivel || a.tipo || '', posto: a.posto || '',
+            tipo: 'posto', _t: t
+        };
+        // Score 2 = apenas a bandeira bateu: isso nao identifica o posto especifico.
+        if (score >= 3 && (!melhor || score > melhorScore || (score === melhorScore && t > melhor._t))) {
+            melhor = item;
             melhorScore = score;
         }
+        if (alvoMarca && nomeA.includes(alvoMarca)) porBandeira.push(item);
     }
-    return melhor;
+
+    if (melhor) return melhor;
+    if (porBandeira.length) {
+        porBandeira.sort((a, b) => b._t - a._t);
+        const escolhido = porBandeira[0];
+        return { ...escolhido, tipo: 'bandeira' };
+    }
+    return null;
 }
 
 function formatarPrecoPosto(info) {
@@ -3293,8 +3367,21 @@ function formatarPrecoPosto(info) {
     const v = Number(info.preco);
     const data = info.data ? new Date(info.data).toLocaleDateString('pt-BR') : '';
     const comb = info.combustivel ? ` (${escapeHtml(String(info.combustivel))})` : '';
-    return `R$ ${v.toFixed(2).replace('.', ',')}${comb}${data ? ' · ' + data : ''}`;
+    const local = info.tipo === 'bandeira' ? ' · bandeira' : '';
+    return `R$ ${v.toFixed(2).replace('.', ',')}${comb}${data ? ' · ' + data : ''}${local}`;
 }
+
+// Prefill usado pelo card de postos: abre o cadastro de abastecimento com posto/preco.
+function registrarPrecoPostoRapido(indice) {
+    const p = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos[indice] : null;
+    if (!p) { showToast('Posto não encontrado.', 'error'); return; }
+    if (typeof registrarAbastecimentoManual !== 'function') {
+        showToast('Cadastro de abastecimento indisponível.', 'error');
+        return;
+    }
+    registrarAbastecimentoManual({ posto: p.nome || '', bandeira: p.marca || '', indice });
+}
+
 function chaveCachePostos(lat, lng, raio) {
     return `geox_postos_${lat.toFixed(2)}_${lng.toFixed(2)}_${raio}`;
 }
@@ -3355,29 +3442,37 @@ function posicionarUsuario(lat, lng) {
 }
 
 function desenharMarcadorPosto(p) {
+    const infoBandeira = bandeiraPostoInfo(p && p.marca);
+    const temBandeira = !!(p && p.marca);
+    const bg = temBandeira ? infoBandeira.cor : 'var(--accent)';
+    const fg = temBandeira ? '#fff' : '#062a2e';
+    const conteudo = temBandeira
+        ? `<span style="font-size:8px; font-weight:800; letter-spacing:.2px;">${escapeHtml(infoBandeira.sigla)}</span>`
+        : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:9px;"></i>`;
     const icon = L.divIcon({
         className: '',
-        html: `<div style="background:var(--accent); width:22px; height:22px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.35);">
-            <i class="fas fa-gas-pump" style="color:#062a2e; font-size:9px;"></i>
-        </div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11]
+        html: `<div title="${escapeHtml((p && p.marca) || 'Posto')}" style="background:${bg}; width:26px; height:26px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${conteudo}</div>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13]
     });
     const m = L.marker([p.lat, p.lng], { icon, zIndexOffset: 200 });
+    const idxPosto = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos.indexOf(p) : -1;
     const precoLocal = ultimoPrecoRegistradoPosto(p);
-    const precoHtml = precoLocal ? `<div style="font-size:10px; color:#166534; margin-top:4px;"><strong>Seu último preço:</strong> ${formatarPrecoPosto(precoLocal)}</div>` : '';
-    m.bindPopup(`<div style="font-family:sans-serif; min-width:170px;">
+    const precoHtml = precoLocal
+        ? `<div style="font-size:10px; color:#166534; margin-top:7px; padding:5px 7px; background:rgba(22,101,52,0.08); border-radius:6px;"><i class="fas fa-tag" style="font-size:8px;"></i> <strong>${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu último preço neste posto'}:</strong> ${formatarPrecoPosto(precoLocal)}</div>`
+        : `<div style="font-size:10px; color:#777; margin-top:7px;">Sem preço seu neste posto. ${idxPosto >= 0 ? `<a href="#" onclick="event.preventDefault(); registrarPrecoPostoRapido(${idxPosto})" style="color:#0a7c8a; font-weight:700;">Registrar preço</a>` : ''}</div>`;
+    m.bindPopup(`<div style="font-family:sans-serif; min-width:190px;">
         <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}</div>
-        ${p.marca ? `<div style="font-size:11px; color:#0a7c8a; margin-top:2px;"><i class="fas fa-flag" style="font-size:9px;"></i> Bandeira: <strong>${escapeHtml(p.marca)}</strong></div>` : `<div style="font-size:10px; color:#888; margin-top:2px;">Bandeira não informada no mapa</div>`}
-        ${p.endereco ? `<div style="font-size:10px; color:#777; margin-top:3px;">${escapeHtml(p.endereco)}</div>` : ''}
+        ${badgeBandeiraHtml(p.marca, false)}
+        ${p.endereco ? `<div style="font-size:10px; color:#777; margin-top:4px;">${escapeHtml(p.endereco)}</div>` : ''}
         ${p.horario ? `<div style="font-size:10px; color:#777;"><i class="far fa-clock"></i> ${escapeHtml(p.horario)}</div>` : ''}
         ${precoHtml}
-        <div style="font-size:10px; color:#999; margin-top:4px;">${formatarDistancia(p.dist)} de você</div>
+        <div style="font-size:10px; color:#999; margin-top:5px;">${formatarDistancia(p.dist)} de você</div>
         <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
             <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener" style="font-size:11px; color:#0a7c8a; font-weight:700;">Traçar rota</a>
             <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((p.nome || 'posto') + ' ' + (p.endereco || ''))}" target="_blank" rel="noopener" style="font-size:11px; color:#555;">Ver no Maps</a>
         </div>
-        <div style="font-size:9px; color:#888; margin-top:6px; line-height:1.3;">Preços em tempo real não estão disponíveis por API pública gratuita; use o Maps/ANP ou registre seu abastecimento.</div>
+        <div style="font-size:9px; color:#888; margin-top:6px; line-height:1.3;">Preço em tempo real por posto não está disponível por API pública gratuita. O app mostra só preços que você registrou.</div>
     </div>`);
     m.addTo(mapa);
     postosMarkers.push(m);
@@ -3421,17 +3516,25 @@ function renderizarListaPostos(postos) {
             ${top.map((p, i) => {
                 const precoLocal = ultimoPrecoRegistradoPosto(p);
                 const precoTxt = precoLocal ? formatarPrecoPosto(precoLocal) : '';
-                const sub = p.endereco || (p.marca && p.marca !== p.nome ? `Bandeira: ${p.marca}` : 'Endereço não informado');
+                const infoBandeira = bandeiraPostoInfo(p && p.marca);
+                const bg = (p && p.marca) ? infoBandeira.cor : 'rgba(0,242,255,0.12)';
+                const border = (p && p.marca) ? infoBandeira.cor : 'rgba(0,242,255,0.3)';
+                const fg = (p && p.marca) ? '#fff' : 'var(--accent)';
+                const logo = (p && p.marca)
+                    ? `<span style="font-size:8px; font-weight:800;">${escapeHtml(infoBandeira.sigla)}</span>`
+                    : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:10px;"></i>`;
                 return `
                 <div onclick="focarPosto(${i})" style="display:flex; align-items:flex-start; gap:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 10px; cursor:pointer;">
-                    <div style="width:26px; height:26px; flex:0 0 26px; border-radius:50%; background:rgba(0,242,255,0.12); border:1px solid rgba(0,242,255,0.3); display:flex; align-items:center; justify-content:center; margin-top:2px;">
-                        <i class="fas fa-gas-pump" style="color:var(--accent); font-size:10px;"></i>
+                    <div style="width:30px; height:30px; flex:0 0 30px; border-radius:50%; background:${bg}; border:1px solid ${border}; display:flex; align-items:center; justify-content:center; margin-top:2px; color:${fg};">
+                        ${logo}
                     </div>
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}</div>
-                        ${p.marca ? `<div style="font-size:9px; color:#67e8f9; margin-top:1px;"><i class="fas fa-flag" style="font-size:8px;"></i> Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:9px; color:#64748b; margin-top:1px;">Bandeira: não informada no mapa</div>`}
-                        <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sub)}</div>
-                        ${precoTxt ? `<div style="font-size:9px; color:#86efac; margin-top:2px;"><i class="fas fa-tag" style="font-size:8px;"></i> Seu último preço: ${precoTxt}</div>` : `<div style="font-size:9px; color:#64748b; margin-top:2px;">Sem preço registrado por você neste posto</div>`}
+                        ${badgeBandeiraHtml(p.marca, true)}
+                        <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
+                        ${precoTxt
+                            ? `<div style="font-size:9px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:8px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
+                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">Sem preço registrado. <a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
                     </div>
                     <div style="text-align:right; flex:0 0 auto;">
                         <div style="font-size:10px; font-weight:700; color:var(--accent);">${formatarDistancia(p.dist)}</div>

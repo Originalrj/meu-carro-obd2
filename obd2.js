@@ -4209,7 +4209,7 @@ async function buscarPostosProximos(lat, lng) {
         const data = await resp.json();
         return data.elements.map(e => ({
             nome: e.tags?.name || e.tags?.brand || 'Posto sem nome',
-            marca: e.tags?.brand || '',
+            marca: e.tags?.brand || e.tags?.operator || e.tags?.['brand:pt'] || e.tags?.network || '',
             lat: e.lat,
             lng: e.lon,
             distancia: Math.round(haversineDist(lat, lng, e.lat, e.lng))
@@ -4279,7 +4279,7 @@ async function detectarAbastecimento(nivelAntes, nivelDepois) {
     }
 }
 
-async function registrarAbastecimentoManual() {
+async function registrarAbastecimentoManual(prefill) {
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Abriu registro de abastecimento');
     const kmAtual = getKmAtual ? getKmAtual() : (parseInt(localStorage.getItem("car_km")) || 0);
     const nivelAtual = leiturasOBD.nivelCombustivel || 50;
@@ -4288,7 +4288,7 @@ async function registrarAbastecimentoManual() {
     const historico = sugerirPostoHistorico();
 
     let postosProximos = [];
-    let nomeDetectado = '';
+    let nomeDetectado = (prefill && prefill.posto) || '';
     if (posicao) {
         showToast("🔍 Buscando postos próximos...", "info");
         postosProximos = await buscarPostosProximos(posicao.lat, posicao.lng);
@@ -4335,7 +4335,7 @@ async function registrarAbastecimentoManual() {
                             style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; border:1px solid rgba(255,255,255,0.05);">
                             <div>
                                 <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}</div>
-                                ${p.marca ? `<div style="font-size:8px; color:#67e8f9;"><i class="fas fa-flag" style="font-size:7px;"></i> Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:8px; color:#64748b;">Bandeira não informada</div>`}
+                                ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p.marca, true) : (p.marca ? `<div style="font-size:8px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:8px; color:#64748b;">Bandeira não informada</div>`)}
                             </div>
                             <div style="font-size:9px; color:var(--accent);">${Number(p.distancia) || 0}m</div>
                         </div>
@@ -4369,8 +4369,13 @@ async function registrarAbastecimentoManual() {
     document.body.appendChild(modal);
 
     const litrosInput = document.getElementById('abast-litros');
+    const postoInput = document.getElementById('abast-posto');
     const precoInput = document.getElementById('abast-preco');
     const resultadoDiv = document.getElementById('abast-resultado');
+    if (prefill) {
+        if (prefill.posto && postoInput) postoInput.value = prefill.posto;
+        if (prefill.preco != null && prefill.preco !== '' && precoInput) precoInput.value = prefill.preco;
+    }
 
     function atualizarResultado() {
         const l = parseFloat(litrosInput.value) || 0;
