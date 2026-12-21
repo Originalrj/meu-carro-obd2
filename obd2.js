@@ -4335,7 +4335,7 @@ async function registrarAbastecimentoManual() {
                             style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; border:1px solid rgba(255,255,255,0.05);">
                             <div>
                                 <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}</div>
-                                ${p.marca ? `<div style="font-size:8px; color:#666;">${escapeHtml(p.marca)}</div>` : ''}
+                                ${p.marca ? `<div style="font-size:8px; color:#67e8f9;"><i class="fas fa-flag" style="font-size:7px;"></i> Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:8px; color:#64748b;">Bandeira não informada</div>`}
                             </div>
                             <div style="font-size:9px; color:var(--accent);">${Number(p.distancia) || 0}m</div>
                         </div>

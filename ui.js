@@ -3231,18 +3231,70 @@ function normalizarPosto(el, origemLat, origemLng) {
     const lat = (el.lat != null) ? el.lat : (el.center && el.center.lat);
     const lng = (el.lon != null) ? el.lon : (el.center && el.center.lon);
     if (lat == null || lng == null) return null;
-    const marca = t.brand || t.operator || '';
+    const marca = t.brand || t.operator || t['brand:pt'] || '';
+    const bandeira = marca || (t.name && t.name !== 'Posto' ? '' : '');
     return {
         id: `${el.type}/${el.id}`,
         lat, lng,
         nome: t.name || marca || 'Posto',
         marca,
+        bandeira: marca,
         endereco: enderecoDoPosto(t),
         horario: t.opening_hours || '',
+        telefone: t.phone || t['contact:phone'] || '',
+        site: t.website || t['contact:website'] || '',
         dist: distanciaMetros(origemLat, origemLng, lat, lng)
     };
 }
 
+
+function _normPostoNome(nome) {
+    return String(nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function ultimoPrecoRegistradoPosto(posto) {
+    const alvoNome = _normPostoNome(posto && (posto.nome || posto));
+    const alvoMarca = _normPostoNome(posto && posto.marca);
+    if (!alvoNome && !alvoMarca) return null;
+    let lista = [];
+    try {
+        if (typeof getAbastecimentos === 'function') lista = getAbastecimentos() || [];
+        else {
+            const chave = (typeof chaveV === 'function') ? chaveV('abastecimentos') : 'car_abastecimentos';
+            lista = JSON.parse(localStorage.getItem(chave) || '[]');
+        }
+    } catch (e) { lista = []; }
+    if (!Array.isArray(lista) || !lista.length) return null;
+
+    // prefer exact/contains name match; fallback to brand match
+    let melhor = null;
+    let melhorScore = 0;
+    for (const a of lista) {
+        const nomeA = _normPostoNome(a && a.posto);
+        if (!nomeA) continue;
+        const preco = a && (a.precoLitro != null ? a.precoLitro : a.preco);
+        if (preco == null || preco === '' || isNaN(Number(preco)) || Number(preco) <= 0) continue;
+        let score = 0;
+        if (alvoNome && nomeA === alvoNome) score = 3;
+        else if (alvoNome && (nomeA.includes(alvoNome) || alvoNome.includes(nomeA))) score = 2;
+        else if (alvoMarca && nomeA.includes(alvoMarca)) score = 1;
+        if (score === 0) continue;
+        const t = a.data ? new Date(a.data).getTime() : 0;
+        if (!melhor || score > melhorScore || (score === melhorScore && t > melhor._t)) {
+            melhor = { preco: Number(preco), data: a.data || null, combustivel: a.combustivel || a.tipo || '', posto: a.posto || '', _t: t };
+            melhorScore = score;
+        }
+    }
+    return melhor;
+}
+
+function formatarPrecoPosto(info) {
+    if (!info || info.preco == null || isNaN(Number(info.preco))) return '';
+    const v = Number(info.preco);
+    const data = info.data ? new Date(info.data).toLocaleDateString('pt-BR') : '';
+    const comb = info.combustivel ? ` (${escapeHtml(String(info.combustivel))})` : '';
+    return `R$ ${v.toFixed(2).replace('.', ',')}${comb}${data ? ' · ' + data : ''}`;
+}
 function chaveCachePostos(lat, lng, raio) {
     return `geox_postos_${lat.toFixed(2)}_${lng.toFixed(2)}_${raio}`;
 }
@@ -3312,13 +3364,20 @@ function desenharMarcadorPosto(p) {
         iconAnchor: [11, 11]
     });
     const m = L.marker([p.lat, p.lng], { icon, zIndexOffset: 200 });
-    m.bindPopup(`<div style="font-family:sans-serif; min-width:150px;">
+    const precoLocal = ultimoPrecoRegistradoPosto(p);
+    const precoHtml = precoLocal ? `<div style="font-size:10px; color:#166534; margin-top:4px;"><strong>Seu último preço:</strong> ${formatarPrecoPosto(precoLocal)}</div>` : '';
+    m.bindPopup(`<div style="font-family:sans-serif; min-width:170px;">
         <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}</div>
-        ${p.marca ? `<div style="font-size:11px; color:#666;">${escapeHtml(p.marca)}</div>` : ''}
+        ${p.marca ? `<div style="font-size:11px; color:#0a7c8a; margin-top:2px;"><i class="fas fa-flag" style="font-size:9px;"></i> Bandeira: <strong>${escapeHtml(p.marca)}</strong></div>` : `<div style="font-size:10px; color:#888; margin-top:2px;">Bandeira não informada no mapa</div>`}
         ${p.endereco ? `<div style="font-size:10px; color:#777; margin-top:3px;">${escapeHtml(p.endereco)}</div>` : ''}
-        ${p.horario ? `<div style="font-size:10px; color:#777;">${escapeHtml(p.horario)}</div>` : ''}
+        ${p.horario ? `<div style="font-size:10px; color:#777;"><i class="far fa-clock"></i> ${escapeHtml(p.horario)}</div>` : ''}
+        ${precoHtml}
         <div style="font-size:10px; color:#999; margin-top:4px;">${formatarDistancia(p.dist)} de você</div>
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener" style="font-size:11px; color:#0a7c8a; font-weight:700;">Traçar rota</a>
+        <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
+            <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener" style="font-size:11px; color:#0a7c8a; font-weight:700;">Traçar rota</a>
+            <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((p.nome || 'posto') + ' ' + (p.endereco || ''))}" target="_blank" rel="noopener" style="font-size:11px; color:#555;">Ver no Maps</a>
+        </div>
+        <div style="font-size:9px; color:#888; margin-top:6px; line-height:1.3;">Preços em tempo real não estão disponíveis por API pública gratuita; use o Maps/ANP ou registre seu abastecimento.</div>
     </div>`);
     m.addTo(mapa);
     postosMarkers.push(m);
@@ -3359,20 +3418,28 @@ function renderizarListaPostos(postos) {
             <i class="fas fa-gas-pump"></i> Postos próximos (${postos.length})
         </div>
         <div style="display:flex; flex-direction:column; gap:6px;">
-            ${top.map((p, i) => `
-                <div onclick="focarPosto(${i})" style="display:flex; align-items:center; gap:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 10px; cursor:pointer;">
-                    <div style="width:26px; height:26px; flex:0 0 26px; border-radius:50%; background:rgba(0,242,255,0.12); border:1px solid rgba(0,242,255,0.3); display:flex; align-items:center; justify-content:center;">
+            ${top.map((p, i) => {
+                const precoLocal = ultimoPrecoRegistradoPosto(p);
+                const precoTxt = precoLocal ? formatarPrecoPosto(precoLocal) : '';
+                const sub = p.endereco || (p.marca && p.marca !== p.nome ? `Bandeira: ${p.marca}` : 'Endereço não informado');
+                return `
+                <div onclick="focarPosto(${i})" style="display:flex; align-items:flex-start; gap:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 10px; cursor:pointer;">
+                    <div style="width:26px; height:26px; flex:0 0 26px; border-radius:50%; background:rgba(0,242,255,0.12); border:1px solid rgba(0,242,255,0.3); display:flex; align-items:center; justify-content:center; margin-top:2px;">
                         <i class="fas fa-gas-pump" style="color:var(--accent); font-size:10px;"></i>
                     </div>
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}</div>
-                        <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.endereco || p.marca || 'Endereço não informado')}</div>
+                        ${p.marca ? `<div style="font-size:9px; color:#67e8f9; margin-top:1px;"><i class="fas fa-flag" style="font-size:8px;"></i> Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:9px; color:#64748b; margin-top:1px;">Bandeira: não informada no mapa</div>`}
+                        <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sub)}</div>
+                        ${precoTxt ? `<div style="font-size:9px; color:#86efac; margin-top:2px;"><i class="fas fa-tag" style="font-size:8px;"></i> Seu último preço: ${precoTxt}</div>` : `<div style="font-size:9px; color:#64748b; margin-top:2px;">Sem preço registrado por você neste posto</div>`}
                     </div>
-                    <div style="font-size:10px; font-weight:700; color:var(--accent); flex:0 0 auto;">${formatarDistancia(p.dist)}</div>
-                </div>`).join('')}
+                    <div style="text-align:right; flex:0 0 auto;">
+                        <div style="font-size:10px; font-weight:700; color:var(--accent);">${formatarDistancia(p.dist)}</div>
+                    </div>
+                </div>`; }).join('')}
         </div>
         ${postos.length > top.length ? `<div style="font-size:9px; color:#64748b; text-align:center; margin-top:6px;">+${postos.length - top.length} postos no mapa</div>` : ''}
-        <div style="font-size:8px; color:#475569; text-align:center; margin-top:6px;">Dados © OpenStreetMap (Overpass API)</div>`;
+        <div style="font-size:8px; color:#475569; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API). Bandeira depende do cadastro no mapa. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
 }
 
 function desenharPostos(lista) {
