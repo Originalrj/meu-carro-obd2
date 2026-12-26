@@ -3634,6 +3634,14 @@ function referenciaPrecosANP() {
     if (precosANP.brasil) return { nivel: 'brasil', rotulo: 'Brasil', precos: precosANP.brasil, semana };
     return null;
 }
+const PRODUTOS_ANP = [
+    ['gasolina', 'Gasolina comum'],
+    ['gasolinaAditivada', 'Gasolina aditivada'],
+    ['etanol', 'Etanol'],
+    ['dieselS10', 'Diesel S10'],
+    ['diesel', 'Diesel comum'],
+    ['gnv', 'GNV']
+];
 function formatarSemanaANP(semana) {
     if (!semana || !semana.fim) return '';
     const fmt = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}`; };
@@ -3794,14 +3802,21 @@ function renderizarListaPostos(postos) {
     const top = postos.slice(0, POSTOS_MAX_LISTA);
     const refANP = referenciaPrecosANP();
     const fmtPreco = (x) => 'R$ ' + Number(x).toFixed(2).replace('.', ',');
+    const linhasANP = refANP ? PRODUTOS_ANP
+        .filter(([chave]) => refANP.precos[chave])
+        .map(([chave, rotulo]) => {
+            const d = refANP.precos[chave];
+            return `<div style="display:flex; justify-content:space-between; gap:8px; padding:2px 0;">
+                <span>${rotulo}</span>
+                <span><strong style="color:#fff;">${fmtPreco(d[0])}</strong> <span style="color:#64748b;">(${fmtPreco(d[1])}–${fmtPreco(d[2])})</span></span>
+            </div>`;
+        }).join('') : '';
     const bannerANP = refANP ? `
         <div style="background:rgba(0,242,255,0.05); border:1px solid rgba(0,242,255,0.15); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:10px; color:#cbd5e1; line-height:1.5;">
             <strong style="color:var(--accent);">Referência ANP — ${escapeHtml(refANP.rotulo)}</strong>
-            (${formatarSemanaANP(refANP.semana)}):<br>
-            ${refANP.precos.gasolina ? `Gasolina <strong>${fmtPreco(refANP.precos.gasolina[0])}</strong> (${fmtPreco(refANP.precos.gasolina[1])}–${fmtPreco(refANP.precos.gasolina[2])})` : ''}
-            ${refANP.precos.etanol ? ` · Etanol <strong>${fmtPreco(refANP.precos.etanol[0])}</strong>` : ''}
-            ${refANP.precos.dieselS10 ? ` · Diesel S10 <strong>${fmtPreco(refANP.precos.dieselS10[0])}</strong>` : ''}
-            <div style="font-size:8px; color:#64748b;">Média dos postos pesquisados pela ANP na cidade; o preço de cada posto pode variar. Toque em "Registrar preço" para informar o valor real.</div>
+            (${formatarSemanaANP(refANP.semana)})
+            <div style="margin-top:4px;">${linhasANP}</div>
+            <div style="font-size:8px; color:#64748b; margin-top:4px;">Média (e faixa) dos postos pesquisados pela ANP; o preço de cada posto pode variar. Toque em "Registrar preço" para informar o valor real.</div>
         </div>` : '';
     el.innerHTML = bannerANP + `
         <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">
@@ -3829,7 +3844,7 @@ function renderizarListaPostos(postos) {
                         <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
                         ${precoTxt
                             ? `<div style="font-size:9px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:8px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
-                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">${refANP && refANP.precos.gasolina ? `Ref. ANP na cidade: ${fmtPreco(refANP.precos.gasolina[0])} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
+                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">${refANP ? `Ref. ANP: ${PRODUTOS_ANP.filter(([c]) => refANP.precos[c]).map(([c, r]) => `${r.replace('Gasolina ', 'Gas. ')} ${fmtPreco(refANP.precos[c][0])}`).join(' · ')} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
                     </div>
                     <div style="text-align:right; flex:0 0 auto;">
                         <div style="font-size:10px; font-weight:700; color:var(--accent);">${formatarDistancia(p.dist)}</div>
