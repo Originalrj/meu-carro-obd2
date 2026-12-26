@@ -1,6 +1,9 @@
 # Estado do Projeto — AutoGestao X
 
-> Ultimo commit: `f9ec587` | Branch: `main` | Atualizado: 20/07/2026
+> Base auditada: `2cc8773` (`main`) | Correções: branch `ajustes/revisao-inicial` | Atualizado: 26/12/2026
+>
+> Levantamento completo e o que foi corrigido: ver `LEVANTAMENTO.md`.
+> Ponto de restauração do estado original: tag `pre-ajustes-2026-12-26`.
 
 ## Repositorio
 
@@ -25,18 +28,18 @@ Refresh path antes de usar git: `$env:Path = [System.Environment]::GetEnvironmen
 - App 100% client-side (HTML/CSS/JS), sem servidor — roda via `index.html`
 - Hospedado no GitHub Pages (branch `main`)
 - CDN: Font Awesome 6.4.0, Leaflet 1.9.4, jsPDF 2.5.1 — todos com SRI (`integrity` + `crossorigin`) e `defer` nos scripts; `html2canvas` foi removido (não era usado)
-- Scripts: `logger.js` -> `obd2.js` -> `ui.js` -> `drive-sync.js`
+- Scripts: `logger.js` -> `anomaly-db.js` -> `obd2.js` -> `ui.js` -> `drive-sync.js`
 
 ### Arquivos principais
 | Arquivo | Linhas | Descricao |
 |---------|--------|-----------|
-| `index.html` | ~463 | Painel 3x3, scanner, diagnostico, perfil, pecas, backup |
-| `obd2.js` | ~2010 | 33 PIDs, ELM327 init, BLE/Serial, parseObdResponse, simulacao |
-| `ui.js` | ~2870 | Multi-veiculo, VIN decoder, FIPE, saude/alertas, manutencao |
+| `index.html` | ~568 | Painel 3x3, scanner, diagnostico, perfil, pecas, backup |
+| `obd2.js` | ~4900 | 33 PIDs, ELM327 init, BLE/Serial, parseObdResponse, simulacao |
+| `ui.js` | ~3900 | Multi-veiculo, VIN decoder, FIPE, saude/alertas, manutencao |
 | `style.css` | — | Glassmorphism, dock, scroll, abas |
-| `logger.js` | ~115 | AGXLogger: BLE/ELM/sensor/user/error, exportavel como JSON |
-| `drive-sync.js` | ~260 | Google Drive OAuth2 + upload/download (deferido) |
-| `service-worker.js` | ~43 | Cache-first com network fallback |
+| `logger.js` | ~170 | AGXLogger: BLE/ELM/sensor/user/error, exportavel como JSON |
+| `drive-sync.js` | ~433 | Google Drive OAuth2 + upload/download (deferido) |
+| `service-worker.js` | ~144 | Rede primeiro p/ código/dados, cache p/ CDN/ícones, APIs sem cache (v12) |
 | `manifest.json` | — | PWA: AutoGestao X, standalone, theme #00f2ff |
 | `veiculos_db.json` | — | 15 veiculos BR com specs completos (compilacao manual) |
 | `backup_localstorage.html` | — | Ferramenta local para exportar dados |

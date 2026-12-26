@@ -25,6 +25,8 @@ const PIDS_ESSENCIAIS = new Set(['010C', '010D', '0104', '0105', '0142', '012F']
 let lastPidSent = null;
 let bleDataCount = 0;
 let _scanNoDataShown = false;
+let _scanDtcEmAndamento = false;
+let _limpezaDtcConfirmada = null; // true=ECU respondeu 44, false=7F/erro, null=aguardando
 let _desconexaoManual = false;
 
 // Inicia o modo simulado garantindo UM ÚNICO intervalo. Evita empilhamento
@@ -196,7 +198,12 @@ function marcarSensorSuportado(id, valor, pid) {
     const mudou = sensorStatus[id] !== SENSOR_STATUS.SUPPORTED;
     sensorStatus[id] = SENSOR_STATUS.SUPPORTED;
     sensorLastSeen[id] = Date.now();
-    if (pid) sensorSourcePid[id] = pid;
+    if (pid) {
+        sensorSourcePid[id] = pid;
+        // Dado válido zera o contador: NO DATA esparso não aposenta o sensor.
+        delete pidFailures[pid];
+        delete pidUnsupported[pid];
+    }
     leiturasOBD[id] = valor;
     if (mudou) salvarPerfilSensoresVeiculoDebounced();
 }
@@ -206,7 +213,7 @@ function marcarSensorNaoSuportado(id, pid) {
     const mudou = sensorStatus[id] !== SENSOR_STATUS.UNSUPPORTED;
     sensorStatus[id] = SENSOR_STATUS.UNSUPPORTED;
     if (pid) sensorSourcePid[id] = pid;
-    if (leiturasOBD[id] === undefined || leiturasOBD[id] === 0 || leiturasOBD[id] === null) leiturasOBD[id] = null;
+    leiturasOBD[id] = null; // nunca manter valor velho de sensor aposentado
     if (mudou) salvarPerfilSensoresVeiculoDebounced();
 }
 
@@ -235,7 +242,8 @@ function syncPidSupportFromSensorStatus() {
 
 // --- Perfil de sensores por veículo ---
 let _sensorProfileSaveTimer = null;
-function getSensorProfileKey() {
+function getSensorProfileKey(veiculoId) {
+    if (veiculoId) return 'car_v' + veiculoId + '_sensor_profile';
     try {
         if (typeof chaveV === 'function') return chaveV('sensor_profile');
         const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
@@ -259,30 +267,45 @@ function carregarPerfilSensoresVeiculo() {
         }
         const pids = profile.pids || {};
         for (const [pid, st] of Object.entries(pids)) {
-            if (st === 'unsupported') pidUnsupported[pid] = true;
+            if (st === 'unsupported' || st === true) pidUnsupported[pid] = true;
         }
         syncPidSupportFromSensorStatus();
     } catch (e) { console.warn('[SENSOR_PROFILE] load error', e); }
 }
 function salvarPerfilSensoresVeiculoDebounced() {
+    if (typeof modoSimulacao !== 'undefined' && modoSimulacao) return;
+    // Captura chave e snapshot agora: se o usuário trocar de veículo antes
+    // do timer disparar, o perfil não pode cair na chave do veículo novo.
+    const chave = getSensorProfileKey();
+    const snapshot = {
+        version: 1,
+        updatedAt: Date.now(),
+        sensors: { ...sensorStatus },
+        pids: Object.fromEntries(Object.keys(pidUnsupported).map(pid => [pid, 'unsupported']))
+    };
     clearTimeout(_sensorProfileSaveTimer);
-    _sensorProfileSaveTimer = setTimeout(salvarPerfilSensoresVeiculo, 1500);
+    _sensorProfileSaveTimer = setTimeout(() => {
+        try { localStorage.setItem(chave, JSON.stringify(snapshot)); } catch (e) {}
+    }, 1500);
 }
-function salvarPerfilSensoresVeiculo() {
+function salvarPerfilSensoresVeiculo(veiculoId) {
+    if (typeof modoSimulacao !== 'undefined' && modoSimulacao) return;
     try {
         const profile = {
             version: 1,
             updatedAt: Date.now(),
             vehicle: (typeof getVeiculoAtivo === 'function' ? (() => { const v=getVeiculoAtivo(); return v?{id:v.id,vin:v.vin,modelo:v.modelo,marca:v.marca}:null; })() : null),
             sensors: { ...sensorStatus },
-            pids: { ...pidUnsupported }
+            pids: Object.fromEntries(Object.keys(pidUnsupported).map(pid => [pid, 'unsupported']))
         };
-        localStorage.setItem(getSensorProfileKey(), JSON.stringify(profile));
+        localStorage.setItem(getSensorProfileKey(veiculoId), JSON.stringify(profile));
     } catch (e) { console.warn('[SENSOR_PROFILE] save error', e); }
 }
 
 function resetarPerfilSensoresParaVeiculoAtivo() {
-    try { salvarPerfilSensoresVeiculo(); } catch(e) {}
+    // Não salvar aqui: neste ponto o índice já é do veículo novo e salvar
+    // contaminaria o perfil dele. setIdxAtivo salva o anterior antes.
+    clearTimeout(_sensorProfileSaveTimer);
     _initSensorStatus();
     Object.keys(leiturasOBD).forEach(k => {
         if (k === 'statusCombustivel' || k === 'statusSistemaComb') leiturasOBD[k] = '--';
@@ -375,6 +398,7 @@ let engineStarted = false;
 let engineStartMap = null;
 
 function atualizarAcumuladores() {
+    if (modoSimulacao) return; // viagem simulada não entra no consumo real
     const now = Date.now();
     if (lastUpdateTime === null) {
         lastUpdateTime = now;
@@ -429,8 +453,8 @@ function addSensorHistory() {
         for (const key in sensorHistory) sensorHistory[key].shift();
     }
 
-    // MAP key-on/engine-off tracking
-    if (leiturasOBD.rpm < 50 && leiturasOBD.pressaoMAP > 50) {
+    // MAP key-on/engine-off tracking (só com leitura real dos dois sensores)
+    if (leiturasOBD.rpm !== null && leiturasOBD.pressaoMAP !== null && leiturasOBD.rpm < 50 && leiturasOBD.pressaoMAP > 50) {
         mapKeyOn = leiturasOBD.pressaoMAP;
         engineStarted = false;
         mapIdleEstabilizado = null;
@@ -438,13 +462,13 @@ function addSensorHistory() {
     }
 
     // Detect engine start (RPM goes from 0 to >300)
-    if (!engineStarted && leiturasOBD.rpm > 300) {
+    if (!engineStarted && leiturasOBD.rpm !== null && leiturasOBD.rpm > 300) {
         engineStarted = true;
         engineStartMap = leiturasOBD.pressaoMAP;
     }
 
     // Capture idle MAP after engine stabilizes (RPM < 1200, tempMotor > 70)
-    if (engineStarted && leiturasOBD.rpm < 1200 && leiturasOBD.tempMotor > 70) {
+    if (engineStarted && leiturasOBD.rpm !== null && leiturasOBD.tempMotor !== null && leiturasOBD.pressaoMAP !== null && leiturasOBD.rpm < 1200 && leiturasOBD.tempMotor > 70) {
         if (mapIdleEstabilizado === null) {
             mapIdleEstabilizado = leiturasOBD.pressaoMAP;
         } else {
@@ -486,7 +510,7 @@ function analyzeSensorDiagnostics() {
     // Helper: calculate RPM stability (standard deviation)
     function calcRpmStability() {
         if (H.rpm.length < 10) return null;
-        const idleReadings = H.rpm.filter((v, i) => H.cargaMotor[i] < 20 && H.rpm[i] > 500 && H.rpm[i] < 1200);
+        const idleReadings = H.rpm.filter((v, i) => Number.isFinite(v) && Number.isFinite(H.cargaMotor[i]) && H.cargaMotor[i] < 20 && v > 500 && v < 1200);
         if (idleReadings.length < 5) return null;
         const avg = idleReadings.reduce((a, b) => a + b, 0) / idleReadings.length;
         const variance = idleReadings.reduce((sum, v) => sum + Math.pow(v - avg, 2), 0) / idleReadings.length;
@@ -495,15 +519,15 @@ function analyzeSensorDiagnostics() {
 
     // Helper: calculate average fuel pressure
     function calcAvgFuelPressure() {
-        const valid = H.pressaoCombustivel.filter(v => v > 0);
+        const valid = H.pressaoCombustivel.filter(v => Number.isFinite(v) && v > 0);
         if (valid.length === 0) return null;
         return valid.reduce((a, b) => a + b, 0) / valid.length;
     }
 
     // Helper: calculate O2 stats
     function calcO2Stats() {
-        if (H.nivelO2.length < 5) return null;
-        const recent = H.nivelO2.slice(-15);
+        const recent = H.nivelO2.slice(-15).filter(v => Number.isFinite(v));
+        if (recent.length < 5) return null;
         const min = Math.min(...recent);
         const max = Math.max(...recent);
         const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
@@ -512,7 +536,7 @@ function analyzeSensorDiagnostics() {
 
     // Helper: calculate MAP stats at idle
     function calcMapIdleStats() {
-        const idleReadings = H.pressaoMAP.filter((v, i) => H.cargaMotor[i] < 20 && H.rpm[i] > 500 && H.rpm[i] < 1200);
+        const idleReadings = H.pressaoMAP.filter((v, i) => Number.isFinite(v) && Number.isFinite(H.cargaMotor[i]) && Number.isFinite(H.rpm[i]) && H.cargaMotor[i] < 20 && H.rpm[i] > 500 && H.rpm[i] < 1200);
         if (idleReadings.length < 3) return null;
         const avg = idleReadings.reduce((a, b) => a + b, 0) / idleReadings.length;
         return { avg, count: idleReadings.length };
@@ -520,7 +544,7 @@ function analyzeSensorDiagnostics() {
 
     // Helper: calculate MAP at high load
     function calcMapHighLoadStats() {
-        const highLoadReadings = H.pressaoMAP.filter((v, i) => H.cargaMotor[i] > 60);
+        const highLoadReadings = H.pressaoMAP.filter((v, i) => Number.isFinite(v) && Number.isFinite(H.cargaMotor[i]) && H.cargaMotor[i] > 60);
         if (highLoadReadings.length < 2) return null;
         return highLoadReadings.reduce((a, b) => a + b, 0) / highLoadReadings.length;
     }
@@ -534,17 +558,19 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 1: STFT + MAP + O₂ + Pressão Combustível
     // ============================================================
-    const isLean = stft > 5 || ltft > 5;
-    const isRich = stft < -5 || ltft < -5;
-    const mapHigh = map > 65;
-    const mapNormal = map >= 30 && map <= 65;
-    const mapLow = map < 30;
-    const o2Rich = o2 > 0.6;
-    const o2Lean = o2 < 0.3;
-    const o2Normal = o2 >= 0.3 && o2 <= 0.6;
-    const fuelPressLow = fuelPress < 250;
-    const fuelPressNormal = fuelPress >= 250 && fuelPress <= 500;
-    const fuelPressHigh = fuelPress > 500;
+    // Sensor ausente (null) NUNCA pode satisfazer comparação de "valor baixo":
+    // em JS, null < 250 é true e gerava diagnóstico crítico falso.
+    const isLean = (stft !== null && stft > 5) || (ltft !== null && ltft > 5);
+    const isRich = (stft !== null && stft < -5) || (ltft !== null && ltft < -5);
+    const mapHigh = map !== null && map > 65;
+    const mapNormal = map !== null && map >= 30 && map <= 65;
+    const mapLow = map !== null && map < 30;
+    const o2Rich = o2 !== null && o2 > 0.6;
+    const o2Lean = o2 !== null && o2 < 0.3;
+    const o2Normal = o2 !== null && o2 >= 0.3 && o2 <= 0.6;
+    const fuelPressLow = fuelPress !== null && fuelPress < 250;
+    const fuelPressNormal = fuelPress !== null && fuelPress >= 250 && fuelPress <= 500;
+    const fuelPressHigh = fuelPress !== null && fuelPress > 500;
     const mapKeyOnInfo = mapKeyOn !== null ? ` | Chave-ON: ${mapKeyOn.toFixed(0)}` : '';
 
     if (isLean) {
@@ -827,7 +853,7 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 5: Carga Motor + MAP Coherence
     // ============================================================
-    if (rpm > 0 && carga > 0) {
+    if (rpm !== null && rpm > 0 && carga !== null && carga > 0 && map !== null) {
         let mapCohNivel = 'ok';
         let mapCohIcon = '✅';
         let mapCohStatus = '';
@@ -875,7 +901,7 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 6: IAT vs Temperatura Ambiente
     // ============================================================
-    if (iat > 0 && tempAmb > -20) {
+    if (iat !== null && tempAmb !== null) {
         const diffIatAmb = iat - tempAmb;
         let iatNivel = 'ok';
         let iatIcon = '✅';
@@ -910,7 +936,7 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 7: Pressão de Combustível
     // ============================================================
-    if (fuelPress > 0) {
+    if (fuelPress !== null && fuelPress > 0) {
         let fpNivel = 'ok';
         let fpIcon = '✅';
         let fpStatus = '';
@@ -1125,14 +1151,31 @@ function simularDadosOBD() {
     leiturasOBD.deslizamentoEmbreagem = Math.min(30, baseClutch + (Math.random() > 0.95 ? 15 + Math.random() * 10 : Math.random() * 2));
 
     const consumoLh = leiturasOBD.consumoInstantaneo;
-    const tanqueCap = parseInt(localStorage.getItem("car_tanque_capacidade")) || 50;
-    const consumoPercentual = (consumoLh / 3600) * (1 / tanqueCap) * 100;
+    const tanqueCap = (typeof getTanqueCapacidade === 'function' ? getTanqueCapacidade() : parseInt(localStorage.getItem("car_tanque_capacidade"))) || 50;
+    if (leiturasOBD.nivelCombustivel === null || leiturasOBD.nivelCombustivel === undefined) {
+        leiturasOBD.nivelCombustivel = 65; // nível inicial do simulado, explícito
+    }
+    // Tick do simulador é de 3s: o consumo do intervalo é consumoLh * 3/3600.
+    const consumoPercentual = (consumoLh * 3 / 3600) * (1 / tanqueCap) * 100;
     leiturasOBD.nivelCombustivel = Math.max(0, leiturasOBD.nivelCombustivel - consumoPercentual);
 
     if (leiturasOBD.nivelCombustivel < 10 && Math.random() > 0.7) {
+        // "Reabastece" só dentro da simulação: NUNCA chama o fluxo real de
+        // abastecimento (que grava histórico, busca GPS/postos e baseline).
         leiturasOBD.nivelCombustivel = 60 + Math.random() * 30;
-        detectarAbastecimento(nivelCombustivelAnterior, leiturasOBD.nivelCombustivel);
     }
+    // Marca os sensores simulados como suportados para os cards renderizarem;
+    // o badge "Simulado" e a guarda em salvarPerfil* impedem contaminar dados.
+    ['rpm','velocidade','tempMotor','tensaoBateria','cargaMotor','posAcelerador','tempArAdmissao',
+     'pressaoMAP','consumoInstantaneo','nivelO2','pontoIgnicao','fuelTrimSTFT','fuelTrimLTFT',
+     'pressaoCombustivel','tempPosCatalisador','tempAmbiente','deslizamentoEmbreagem','nivelCombustivel',
+     'consumoEsperado','maf','etanolPercent','tempOleo','consumoRealLh','pressaoBarometrica',
+     'tempCatalisador','torqueSolicitado','torqueReal'].forEach(id => {
+        if (leiturasOBD[id] !== null && leiturasOBD[id] !== undefined) {
+            sensorStatus[id] = SENSOR_STATUS.SUPPORTED;
+            sensorLastSeen[id] = Date.now();
+        }
+    });
     nivelCombustivelAnterior = leiturasOBD.nivelCombustivel;
 
     const elTempHeader = document.getElementById('temp-value');
@@ -1435,10 +1478,14 @@ function onBleNotification(event) {
     const decoder = new TextDecoder();
     const value = decoder.decode(event.target.value);
     bleBuffer += value;
+    if (bleBuffer.length > 8192) bleBuffer = bleBuffer.slice(-8192);
 
-    if (bleBuffer.includes(">")) {
-        const resposta = bleBuffer;
-        bleBuffer = '';
+    // Cada '>' fecha uma resposta; o fragmento depois dele é o início da
+    // próxima e precisa ser preservado, não descartado.
+    while (bleBuffer.includes(">")) {
+        const corte = bleBuffer.indexOf(">") + 1;
+        const resposta = bleBuffer.slice(0, corte);
+        bleBuffer = bleBuffer.slice(corte);
         bleDataCount++;
         console.log(`[BLE #${bleDataCount}] Recebido:`, resposta.trim());
         AGXLogger.log('BLE_DATA', `#${bleDataCount}: ${resposta.trim()}`);
@@ -1447,17 +1494,29 @@ function onBleNotification(event) {
             showToast("Primeira resposta do ELM327 recebida!", "success");
         }
 
-        if (elmPromptResolve) elmPromptResolve();
         const pidCtx = lastPidSent;
-        // try/catch: um erro de parse não pode escapar do handler de notificação
-        // (evita erros "uncaught" e mantém o laço de leitura sempre vivo).
         try {
             parseObdResponse(resposta, pidCtx);
         } catch (e) {
             console.error("Erro ao processar resposta BLE:", e);
             if (typeof AGXLogger !== 'undefined') AGXLogger.log('PARSE_ERROR', `BLE parse falhou: ${e && e.message}`);
         }
+        if (elmPromptResolve) elmPromptResolve();
     }
+}
+
+let _elmGeracao = 0;
+function resetEstadoElm() {
+    _elmGeracao++;
+    elmCommandQueue.forEach(item => { try { item.resolve(false); } catch (e) {} });
+    elmCommandQueue = [];
+    elmProcessing = false;
+    if (elmPromptResolve) { const r = elmPromptResolve; elmPromptResolve = null; r(); }
+    bleBuffer = '';
+    serialBuffer = '';
+    lastPidSent = null;
+    _scanDtcEmAndamento = false;
+    _limpezaDtcConfirmada = null;
 }
 
 function onBleDisconnect() {
@@ -1478,6 +1537,7 @@ function onBleDisconnect() {
     bleCharacteristic = null;
     bleTxCharacteristic = null;
     bleDevice = null;
+    resetEstadoElm(); // nenhum comando velho executa na próxima sessão
     if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
     pararSimulacao();
     atualizarUIDesconectado();
@@ -1490,12 +1550,19 @@ function onBleDisconnect() {
     }
 }
 
-function desconectarVeiculo() {
+async function desconectarVeiculo() {
     _desconexaoManual = true;
     if (tipoConexao === 'ble' && bleDevice) {
-        bleDevice.gatt.disconnect();
+        try { bleDevice.gatt.disconnect(); } catch (e) {}
     } else if (tipoConexao === 'serial' && port) {
-        port.close();
+        const porta = port;
+        port = null;
+        try { if (reader) await reader.cancel(); } catch (e) {}
+        try { if (reader) reader.releaseLock(); } catch (e) {}
+        try { if (writer) await writer.close(); } catch (e) {}
+        try { if (writer) writer.releaseLock(); } catch (e) {}
+        reader = null; writer = null;
+        try { await porta.close(); } catch (e) {}
     }
     onBleDisconnect();
 }
@@ -1545,6 +1612,10 @@ async function inicializarPainelReal() {
         clearInterval(simulationIntervalId);
         if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
 
+        // Serial: o leitor precisa estar rodando ANTES do primeiro AT, senão
+        // cada comando espera o timeout e as respostas chegam deslocadas.
+        if (tipoConexao === 'serial') readLoop();
+
         await sendElmCommand("ATD"); await delay(baseDelay);
         await sendElmCommand("ATZ"); await delay(isBle ? 2000 : 1000);
         await sendElmCommand("ATE0"); await delay(baseDelay);
@@ -1554,10 +1625,6 @@ async function inicializarPainelReal() {
         await sendElmCommand("ATAT1"); await delay(baseDelay);
         await sendElmCommand("ATSP0"); await delay(isBle ? 1000 : 500);
         try { await sendElmCommand("ATST64"); await delay(baseDelay); } catch(e) {}
-
-        if (tipoConexao === 'serial') {
-            readLoop();
-        }
 
         try { await sendElmCommand("0902"); await delay(800); } catch(e) { console.error("Falha VIN:", e); }
         try { await sendElmCommand("01A6"); await delay(500); } catch(e) { console.error("Falha Odo:", e); }
@@ -1569,6 +1636,7 @@ async function inicializarPainelReal() {
 let elmPromptResolve = null;
 let elmCommandQueue = [];
 let elmProcessing = false;
+let serialBuffer = '';
 
 function waitForElmPrompt(timeoutMs = tipoConexao === 'ble' ? 3000 : 2000) {
     return new Promise((resolve) => {
@@ -1584,76 +1652,71 @@ function waitForElmPrompt(timeoutMs = tipoConexao === 'ble' ? 3000 : 2000) {
     });
 }
 
-async function sendElmCommand(command) {
-    // Track last PID sent for NO DATA detection
-    if (command.startsWith('01') || command.startsWith('09')) {
-        lastPidSent = command.substring(0, 4);
-    } else {
-        lastPidSent = null;
-    }
+// Fila serializada de verdade: a Promise de cada comando só resolve quando
+// ELE executa e o prompt volta (ou dá timeout). lastPidSent é definido no
+// despacho, não no enqueue, para NO DATA ser atribuído ao PID certo.
+// Comandos importantes (03/04/AT) nunca são descartados pelo teto da fila;
+// quem sai é o PID de polling mais antigo.
+function sendElmCommand(command) {
+    if (tipoConexao !== 'ble' && tipoConexao !== 'serial') return Promise.resolve(false);
+    return new Promise((resolve) => {
+        if (elmCommandQueue.length >= 32) {
+            const idxDescartavel = elmCommandQueue.findIndex(i => /^01[0-9A-F]{2}$/.test(i.command));
+            if (idxDescartavel >= 0) {
+                const [descartado] = elmCommandQueue.splice(idxDescartavel, 1);
+                descartado.resolve(false);
+            } else if (/^01[0-9A-F]{2}$/.test(command)) {
+                resolve(false);
+                return;
+            }
+        }
+        elmCommandQueue.push({ command, resolve });
+        _processarFilaElm();
+    });
+}
 
-    if (tipoConexao === 'ble') {
-        const txChar = bleTxCharacteristic || bleCharacteristic;
-        if (!txChar) {
-            console.error("Characteristic BLE não disponível.");
-            return;
-        }
-        if (elmProcessing) {
-            if (elmCommandQueue.length >= 32) elmCommandQueue.shift();
-            elmCommandQueue.push(command);
-            return;
-        }
-        elmProcessing = true;
-        try {
-            console.log("Enviando BLE:", command);
-            AGXLogger.log('ELM_SEND', `BLE: ${command}`);
-            const encoder = new TextEncoder();
-            const data = encoder.encode(command + "\r");
-            if (bleWriteType === 'writeWithoutResponse') {
-                await txChar.writeValueWithoutResponse(data);
-            } else {
-                await txChar.writeValueWithResponse(data);
+async function _processarFilaElm() {
+    if (elmProcessing) return;
+    elmProcessing = true;
+    const geracao = _elmGeracao;
+    try {
+        while (elmCommandQueue.length > 0 && geracao === _elmGeracao) {
+            const item = elmCommandQueue.shift();
+            const command = item.command;
+            lastPidSent = (command.startsWith('01') || command.startsWith('09'))
+                ? command.substring(0, 4)
+                : (command === '03' || command === '04' ? command : null);
+            let ok = false;
+            try {
+                if (tipoConexao === 'ble') {
+                    const txChar = bleTxCharacteristic || bleCharacteristic;
+                    if (!txChar) throw new Error('Characteristic BLE não disponível');
+                    console.log("Enviando BLE:", command);
+                    AGXLogger.log('ELM_SEND', `BLE: ${command}`);
+                    const data = new TextEncoder().encode(command + "\r");
+                    if (bleWriteType === 'writeWithoutResponse') {
+                        await txChar.writeValueWithoutResponse(data);
+                    } else {
+                        await txChar.writeValueWithResponse(data);
+                    }
+                } else if (tipoConexao === 'serial') {
+                    if (!writer) throw new Error('Writer da porta serial não disponível');
+                    console.log("Enviando Serial:", command);
+                    AGXLogger.log('ELM_SEND', `Serial: ${command}`);
+                    await writer.write(command + "\r");
+                } else {
+                    item.resolve(false);
+                    continue;
+                }
+                ok = await waitForElmPrompt();
+            } catch (e) {
+                console.error("Erro ao enviar comando ELM:", e);
+                AGXLogger.elmError(command, e.message);
             }
-            await waitForElmPrompt();
-        } catch (e) {
-            console.error("Erro ao enviar comando BLE:", e);
-            AGXLogger.elmError(command, e.message);
-        } finally {
-            elmProcessing = false;
-            if (elmCommandQueue.length > 0 && !modoSimulacao) {
-                const next = elmCommandQueue.shift();
-                await sendElmCommand(next);
-            }
+            item.resolve(ok);
         }
-        return;
-    }
-
-    if (tipoConexao === 'serial') {
-        if (!writer) {
-            console.error("Writer da porta serial não disponível.");
-            return;
-        }
-        if (elmProcessing) {
-            if (elmCommandQueue.length >= 32) elmCommandQueue.shift();
-            elmCommandQueue.push(command);
-            return;
-        }
-        elmProcessing = true;
-        try {
-            console.log("Enviando Serial:", command);
-            AGXLogger.log('ELM_SEND', `Serial: ${command}`);
-            await writer.write(command + "\r");
-            await waitForElmPrompt();
-        } catch (e) {
-            console.error("Erro ao enviar comando serial:", e);
-            AGXLogger.elmError(command, e.message);
-        } finally {
-            elmProcessing = false;
-            if (elmCommandQueue.length > 0 && !modoSimulacao) {
-                const next = elmCommandQueue.shift();
-                await sendElmCommand(next);
-            }
-        }
+    } finally {
+        if (geracao === _elmGeracao) elmProcessing = false;
     }
 }
 
@@ -1675,6 +1738,10 @@ async function iniciarPollingLoop() {
     let ciclo = 0;
     try {
         while (!modoSimulacao && (tipoConexao === 'ble' || tipoConexao === 'serial')) {
+            if (typeof document !== 'undefined' && document.hidden) {
+                await new Promise(r => setTimeout(r, 1000));
+                continue;
+            }
             const tCiclo = performance.now();
             for (const cmd of PIDS_RAPIDOS) {
                 if (modoSimulacao) return;
@@ -1693,8 +1760,10 @@ async function iniciarPollingLoop() {
             if (ciclo % 10 === 0 && !pidUnsupported[PID_ODOMETRO]) {
                 await sendElmCommand(PID_ODOMETRO);
             }
-            _logPollHeartbeat(ciclo, performance.now() - tCiclo);
+            const durCiclo = performance.now() - tCiclo;
+            _logPollHeartbeat(ciclo, durCiclo);
             ciclo++;
+            if (durCiclo < 400) await new Promise(r => setTimeout(r, 400 - durCiclo));
         }
     } finally {
         _pollingAtivo = false;
@@ -1707,8 +1776,8 @@ function _logPollHeartbeat(ciclo, durMs) {
     AGXLogger.log('POLL', `ciclo ${ciclo} em ${durMs.toFixed(0)}ms`, {
         ciclo,
         durMs: Math.round(durMs),
-        rpm: Math.round(leiturasOBD.rpm),
-        vel: Math.round(leiturasOBD.velocidade),
+        rpm: leiturasOBD.rpm === null ? null : Math.round(leiturasOBD.rpm),
+        vel: leiturasOBD.velocidade === null ? null : Math.round(leiturasOBD.velocidade),
         noData: noDataCount,
         naoSuportados: Object.keys(pidUnsupported).length,
         queue: elmCommandQueue.length,
@@ -1732,28 +1801,42 @@ async function readLoop() {
     if (tipoConexao !== 'serial' || !reader) {
         return;
     }
-    while (port && port.readable && !modoSimulacao) {
+    const meuReader = reader;
+    while (port && port.readable && !modoSimulacao && reader === meuReader) {
         try {
-            const { value, done } = await reader.read();
+            const { value, done } = await meuReader.read();
             if (done) {
                 console.log("Leitor serial fechado.");
                 break;
             }
+            if (!value) continue;
             console.log("Recebido Serial:", value);
-            if (value.includes(">")) {
+            serialBuffer += value;
+            if (serialBuffer.length > 8192) serialBuffer = serialBuffer.slice(-8192);
+            // Framing: só processa resposta completa (até o prompt '>'),
+            // preservando fragmento parcial para o próximo chunk.
+            while (serialBuffer.includes(">")) {
+                const corte = serialBuffer.indexOf(">") + 1;
+                const resposta = serialBuffer.slice(0, corte);
+                serialBuffer = serialBuffer.slice(corte);
+                try {
+                    parseObdResponse(resposta, lastPidSent);
+                } catch (e) {
+                    console.error("Erro ao processar resposta serial:", e);
+                    AGXLogger.log('PARSE_ERROR', `Serial parse falhou: ${e && e.message}`);
+                }
                 if (elmPromptResolve) elmPromptResolve();
             }
-            const pidCtxSerial = lastPidSent;
-            parseObdResponse(value, pidCtxSerial);
         } catch (error) {
             console.error("Erro na leitura serial:", error);
             break;
         }
     }
-    if (!modoSimulacao && tipoConexao === 'serial') {
+    if (!modoSimulacao && tipoConexao === 'serial' && reader === meuReader) {
         console.log("Conexão serial perdida. Nenhum dado sera exibido ate reconectar ou ligar o simulado.");
         AGXLogger.serialDisconnect("Conexão serial perdida");
         tipoConexao = null;
+        resetEstadoElm();
         if (pollingTelemetriaId) { clearInterval(pollingTelemetriaId); pollingTelemetriaId = null; }
         pararSimulacao();
         atualizarUIDesconectado();
@@ -1881,25 +1964,38 @@ function decodeDTC(hexPair) {
 // entre o byte de contagem e o número de pares.
 // ---------------------------------------------------------------------------
 function extrairDTCsDaLinha(line) {
-    const tokens = String(line).trim().split(/\s+/).filter(t => /^[0-9A-Fa-f]{2}$/.test(t));
-    if (!tokens.length || tokens[0].toUpperCase() !== '43') return [];
+    const tokens = String(line).trim().toUpperCase().split(/\s+/).filter(t => /^[0-9A-F]{2}$/.test(t));
+    if (!tokens.length || tokens[0] !== '43') return [];
 
-    const bytes = tokens.slice(1);
+    let bytes = tokens.slice(1);
+    // Remove padding 00 00 do fim ANTES de testar o byte de contagem:
+    // "43 01 01 33 00 00" é 1 código (P0133) com padding, não P0101+P3300.
+    while (bytes.length >= 2 && bytes[bytes.length-1] === '00' && bytes[bytes.length-2] === '00') {
+        bytes = bytes.slice(0, -2);
+    }
+    if (bytes.length % 2 === 1 && bytes[bytes.length-1] === '00') bytes = bytes.slice(0, -1);
 
     // Alguns ECUs mandam 1 byte de CONTAGEM antes dos pares. Só aceitamos essa
     // leitura quando ela é auto-consistente: o nº de bytes restantes é par e o
     // 1º byte diz exatamente quantos códigos vêm depois. Assim nunca
     // confundimos padding (ou um DTC terminado em 00, ex.: P0300) com contagem.
     let offset = 0;
-    if (bytes.length >= 3 && (bytes.length - 1) % 2 === 0) {
+    if (bytes.length >= 3) {
         const contagem = parseInt(bytes[0], 16);
-        if (contagem === (bytes.length - 1) / 2) offset = 1;
+        const fimCodigos = 1 + contagem * 2;
+        // Aceita contagem se os códigos cabem e o resto é só padding zero:
+        // "43 01 01 33 00" = contagem 1 + P0133 + padding.
+        if (contagem > 0 && fimCodigos <= bytes.length &&
+            bytes.slice(fimCodigos).every(b => b === '00')) {
+            offset = 1;
+            bytes = bytes.slice(0, fimCodigos);
+        }
     }
 
     const codigos = [];
     for (let i = offset; i + 1 < bytes.length; i += 2) {
         const codigo = decodeDTC(bytes[i] + bytes[i + 1]);
-        if (/^[PCBU][0-3]0{3}$/.test(codigo)) continue;   // P0000/B0000/... = "sem falha"
+        if (/^[PCBU]0000$/.test(codigo)) continue;   // só P0000/B0000/... = "sem falha" (P1000 é código real)
         if (codigos.indexOf(codigo) >= 0) continue;        // dedupe
         codigos.push(codigo);
     }
@@ -2238,15 +2334,39 @@ function persistirKmLido(kmNovo) {
 
 function parseObdResponse(response, pidCtx) {
     // Normalize: handle both BLE (\r\r>) and Serial (\r\n>) terminators
-    let normalized = response.replace(/\r\r?>/g, '\n').replace(/\r/g, '\n');
-    const lines = normalized.split('\n').map(line => {
-        let l = line.trim();
+    let normalized = String(response).replace(/\r\r?>/g, '\n').replace(/\r/g, '\n').replace(/>/g, '\n');
+    let bruto = normalized.split('\n').map(line => line.trim()).filter(line => line.length > 0);
+
+    // ISO-TP multi-frame (CAN): "00A" (comprimento) + "0:43 02 ..." + "1:..."
+    // Remonta os frames numa linha só antes de despachar.
+    const temFrames = bruto.some(l => /^[0-9A-F]:/i.test(l));
+    if (temFrames) {
+        const partes = bruto
+            .filter(l => !/^[0-9A-F]{3}$/i.test(l))
+            .map(l => l.replace(/^[0-9A-F]:\s*/i, ''));
+        bruto = [partes.join(' ')];
+    }
+
+    const lines = bruto.map(line => {
+        let l = line.trim().toUpperCase().replace(/\s+/g, ' ');
+        // Header CAN ligado (ATH1): "7E8 06 43 ..." ou "18DAF110 06 43 ..."
+        l = l.replace(/^(?:7E[0-9A-F]|[0-9A-F]{8}) [0-9A-F]{2} /, '');
         // Add spaces between hex bytes for OBD responses (BLE format: "410C11CC" → "41 0C 11 CC")
-        if (/^4[0-9A-F]{2,}/i.test(l) && !l.includes(' ')) {
-            l = l.replace(/([0-9A-F]{2})/gi, '$1 ').trim();
+        if (/^[0-9A-F]{4,}$/.test(l) && l.length % 2 === 0) {
+            l = l.replace(/([0-9A-F]{2})/g, '$1 ').trim();
         }
         return l;
     }).filter(line => line.length > 0);
+
+    // DTC multi-ECU: acumula TODAS as linhas 43 desta resposta antes de
+    // renderizar, senão o módulo sem falha apaga o código do outro módulo.
+    const dtcUnidos = [];
+    lines.forEach(l => {
+        if (l.startsWith('43')) {
+            extrairDTCsDaLinha(l).forEach(c => { if (!dtcUnidos.includes(c)) dtcUnidos.push(c); });
+        }
+    });
+    let dtcJaRenderizado = false;
 
     for (const line of lines) {
         // Qualquer resposta OBD válida (41.., 49.., 7F..) = adaptador vivo → zera o contador de "link mudo".
@@ -2272,30 +2392,59 @@ function parseObdResponse(response, pidCtx) {
                 AGXLogger.log('NO_DATA_RECOVER', `${NO_DATA_THRESHOLD}+ respostas vazias seguidas — reajustando ELM (sem desconectar)`);
                 _reinicializarElmLeve();
             }
-            // Painel de scan: atualiza no máximo 1x (não reescreve DOM no caminho quente).
-            if (!_scanNoDataShown) {
-                _scanNoDataShown = true;
+            // Painel de scan SÓ reage ao comando 03 em andamento. NO DATA de
+            // PID comum não pode virar "sistema normal" nem consumir o aviso.
+            if (_scanDtcEmAndamento && pidCtx === '03') {
+                _scanDtcEmAndamento = false;
                 const scanActive = document.getElementById('scan-active');
                 const res = document.getElementById('scan-result');
                 const resContent = document.getElementById('scan-result-content');
                 if (scanActive && res && resContent) {
                     scanActive.classList.add('hidden');
                     res.classList.remove('hidden');
-                    resContent.innerHTML = `<div style="color:var(--success); font-weight:800; font-size:10px"><i class="fas fa-check-circle"></i> STATUS:</div>
-                             <p style="font-size:12px; margin:5px 0 15px;">Nenhum código de falha encontrado. Sistema operacional normal.</p>`;
+                    resContent.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px"><i class="fas fa-exclamation-triangle"></i> SEM RESPOSTA DA ECU</div>
+                             <p style="font-size:12px; margin:5px 0 15px;">O adaptador não obteve resposta ao ler os códigos. Isso NÃO significa ausência de falhas — verifique ignição ligada e tente de novo.</p>`;
                 }
             }
             continue;
         }
 
-        if (line.includes("49 02")) {
+        if (line.startsWith("44")) {
+            _limpezaDtcConfirmada = true; // ECU confirmou a limpeza (modo 04)
+            continue;
+        }
+        if (line.startsWith("7F")) {
+            const servico = line.split(' ')[1];
+            AGXLogger.log('ELM_7F', `Resposta negativa: ${line}`);
+            if (servico === '04') _limpezaDtcConfirmada = false;
+            if (servico === '03' && _scanDtcEmAndamento) {
+                _scanDtcEmAndamento = false;
+                const scanActive = document.getElementById('scan-active');
+                const res = document.getElementById('scan-result');
+                const resContent = document.getElementById('scan-result-content');
+                if (scanActive && res && resContent) {
+                    scanActive.classList.add('hidden');
+                    res.classList.remove('hidden');
+                    resContent.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px"><i class="fas fa-exclamation-triangle"></i> ECU RECUSOU A LEITURA</div>
+                             <p style="font-size:12px; margin:5px 0 15px;">A central respondeu com erro ao pedido de códigos (${escapeHtml(line)}). Tente novamente com a ignição ligada.</p>`;
+                }
+            }
+            continue;
+        }
+
+        if (line.startsWith("49 02")) {
             let cleanHex = line.replace(/49\s?02\s?01\s?/, "").replace(/\s/g, "");
             if (cleanHex.length >= 34) {
-                let vin = hexToAscii(cleanHex.substring(0, 34));
+                let vin = hexToAscii(cleanHex.substring(0, 34)).toUpperCase();
+                if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) {
+                    AGXLogger.log('VIN_INVALIDO', 'VIN fora do alfabeto esperado foi descartado');
+                    continue;
+                }
                 const vinEl = document.getElementById('lbl-vin');
-                if (vinEl) {
+                const vinContainer = document.getElementById('lbl-vin-container');
+                if (vinEl && vinContainer) {
                     vinEl.innerText = vin;
-                    document.getElementById('lbl-vin-container').classList.remove('hidden');
+                    vinContainer.classList.remove('hidden');
                 }
                 let wmi = vin.substring(0, 3);
                 const WMI_DB = {
@@ -2339,9 +2488,12 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.startsWith("43")) {
+        if (line.startsWith("43") && !dtcJaRenderizado) {
+            dtcJaRenderizado = true;
+            _scanDtcEmAndamento = false;
             // Resposta do modo 03: só aqui existem DTCs de verdade.
-            const codigosDetectados = extrairDTCsDaLinha(line);
+            // União de todas as linhas 43 (multi-ECU) desta resposta.
+            const codigosDetectados = dtcUnidos;
             window.__lastDtcCodes = Array.isArray(codigosDetectados) ? [...codigosDetectados] : [];
             window.__lastDtcScanAt = Date.now();
             try { if (typeof renderizarAnaliseCilindros==='function') renderizarAnaliseCilindros(); } catch(e) {}
@@ -2376,11 +2528,18 @@ function parseObdResponse(response, pidCtx) {
                 });
             }
 
-            document.getElementById('scan-active').classList.add('hidden');
+            const scanActiveEl = document.getElementById('scan-active');
+            if (scanActiveEl) scanActiveEl.classList.add('hidden');
             const res = document.getElementById('scan-result');
-            res.classList.remove('hidden');
+            if (res) res.classList.remove('hidden');
             const resContent = document.getElementById('scan-result-content');
+            if (!resContent) continue;
 
+            if (compativeis.length === 0 && ocultos.length > 0) {
+                resContent.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Código incompatível com o veículo cadastrado: ${escapeHtml(ocultos.join(', '))}</div>
+                    <p style="font-size:12px; margin:5px 0 15px;">Esse código pertence a sistema de tração elétrica e não deveria existir neste carro. Confira o combustível no Perfil ou repita a leitura — pode ser erro do adaptador.</p>`;
+                continue;
+            }
             if (compativeis.length === 0) {
                 resContent.innerHTML = `<div style="color:var(--success); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-check-circle"></i> Nenhum código de falha encontrado na ECU.</div>`;
                 continue;
@@ -2391,19 +2550,19 @@ function parseObdResponse(response, pidCtx) {
             compativeis.forEach(codigoDTC => {
                 html += gerarHtmlErroTorque(codigoDTC);
                 if (codigoDTC.startsWith("P030")) {
-                    adicionarAosNecessarios('Bobina de Ignição', `Falha ${codigoDTC} Detectada`, 0, 'Crítica', 15);
-                    if (codigoDTC === "P0300") adicionarAosNecessarios('Jogo de Velas de Ignição', 'Falha P0300 Detectada', 0, 'Crítica', 15);
+                    if (typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Bobina de Ignição', `Falha ${codigoDTC} Detectada`, 0, 'Crítica', 15);
+                    if (codigoDTC === "P0300" && typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Jogo de Velas de Ignição', 'Falha P0300 Detectada', 0, 'Crítica', 15);
                 }
             });
 
-            html += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[3]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
+            html += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[4]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
             html += `<button class="btn-main" style="background:var(--danger); color:#fff; font-size:10px; padding:8px 12px; margin-top:8px; margin-left:5px;" onclick="limparDTCs()">🗑 Limpar DTCs</button>`;
             resContent.innerHTML = html;
-            renderizarPlanoNecessidades();
+            if (typeof renderizarPlanoNecessidades === 'function') renderizarPlanoNecessidades();
         }
 
-        if (line.includes("41 A6")) {
-            const match = line.match(/41 A6 ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 A6")) {
+            const match = line.match(/^41 A6 ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 let odoReal = ((parseInt(match[1], 16) * 16777216) + (parseInt(match[2], 16) * 65536) + (parseInt(match[3], 16) * 256) + parseInt(match[4], 16)) / 10;
                 const odoEl = document.getElementById('txt-odometro');
@@ -2413,8 +2572,8 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.includes("41 0C")) {
-            const match = line.match(/41 0C ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 0C")) {
+            const match = line.match(/^41 0C ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 noDataCount = 0;
                 const rpm = ((parseInt(match[1], 16) * 256) + parseInt(match[2], 16)) / 4;
@@ -2431,23 +2590,24 @@ function parseObdResponse(response, pidCtx) {
                     const vel = getSensorValue('velocidade');
                     const rpmEsperado = vel > 5 ? (vel * 30 + 800) : 800;
                     const baseClutch = vel > 10 ? Math.max(0, ((rpm - rpmEsperado) / rpmEsperado) * 100) : 0;
-                    marcarSensorSuportado('deslizamentoEmbreagem', Math.min(30, baseClutch), '010C');
+                    leiturasOBD.deslizamentoEmbreagem = Math.min(30, baseClutch); // estimativa, não sensor
                 }
                 if (++_sensorLogCount % 10 === 0 && !modoSimulacao) {
+                    const _n = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? null : Number(v.toFixed(d || 0));
                     AGXLogger.sensorReadings({
-                        rpm: Math.round(leiturasOBD.rpm),
-                        temp: Math.round(leiturasOBD.tempMotor),
-                        fuel: Math.round(leiturasOBD.nivelCombustivel),
-                        volt: leiturasOBD.tensaoBateria.toFixed(1),
-                        speed: Math.round(leiturasOBD.velocidade),
-                        load: Math.round(leiturasOBD.cargaMotor)
+                        rpm: _n(leiturasOBD.rpm),
+                        temp: _n(leiturasOBD.tempMotor),
+                        fuel: _n(leiturasOBD.nivelCombustivel),
+                        volt: _n(leiturasOBD.tensaoBateria, 1),
+                        speed: _n(leiturasOBD.velocidade),
+                        load: _n(leiturasOBD.cargaMotor)
                     });
                 }
             }
         }
 
-        if (line.includes("41 05")) {
-            const match = line.match(/41 05 ([0-9A-F]{2})/);
+        if (line.startsWith("41 05")) {
+            const match = line.match(/^41 05 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempMotor = parseInt(match[1], 16) - 40;
                 marcarSensorSuportado('tempMotor', leiturasOBD.tempMotor, '0105');
@@ -2456,8 +2616,8 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.includes("41 42")) {
-            const match = line.match(/41 42 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 42")) {
+            const match = line.match(/^41 42 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tensaoBateria = ((parseInt(match[1], 16) * 256) + parseInt(match[2], 16)) / 1000;
                 marcarSensorSuportado('tensaoBateria', leiturasOBD.tensaoBateria, '0142');
@@ -2466,8 +2626,8 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.includes("41 0D")) {
-            const match = line.match(/41 0D ([0-9A-F]{2})/);
+        if (line.startsWith("41 0D")) {
+            const match = line.match(/^41 0D ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.velocidade = parseInt(match[1], 16);
                 marcarSensorSuportado('velocidade', leiturasOBD.velocidade, '010D');
@@ -2476,85 +2636,85 @@ function parseObdResponse(response, pidCtx) {
                     const rpmVal = getSensorValue('rpm');
                     const rpmEsperado = vel > 5 ? (vel * 30 + 800) : 800;
                     const baseClutch = vel > 10 ? Math.max(0, ((rpmVal - rpmEsperado) / rpmEsperado) * 100) : 0;
-                    marcarSensorSuportado('deslizamentoEmbreagem', Math.min(30, baseClutch), '010D');
+                    leiturasOBD.deslizamentoEmbreagem = Math.min(30, baseClutch); // estimativa, não sensor
                 }
             }
         }
 
-        if (line.includes("41 04")) {
-            const match = line.match(/41 04 ([0-9A-F]{2})/);
+        if (line.startsWith("41 04")) {
+            const match = line.match(/^41 04 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.cargaMotor = parseInt(match[1], 16) / 2.55;
                 marcarSensorSuportado('cargaMotor', leiturasOBD.cargaMotor, '0104');
             }
         }
 
-        if (line.includes("41 0F")) {
-            const match = line.match(/41 0F ([0-9A-F]{2})/);
+        if (line.startsWith("41 0F")) {
+            const match = line.match(/^41 0F ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempArAdmissao = parseInt(match[1], 16) - 40;
                 marcarSensorSuportado('tempArAdmissao', leiturasOBD.tempArAdmissao, '010F');
             }
         }
 
-        if (line.includes("41 11")) {
-            const match = line.match(/41 11 ([0-9A-F]{2})/);
+        if (line.startsWith("41 11")) {
+            const match = line.match(/^41 11 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.posAcelerador = parseInt(match[1], 16) / 2.55;
                 marcarSensorSuportado('posAcelerador', leiturasOBD.posAcelerador, '0111');
             }
         }
 
-        if (line.includes("41 06")) {
-            const match = line.match(/41 06 ([0-9A-F]{2})/);
+        if (line.startsWith("41 06")) {
+            const match = line.match(/^41 06 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.fuelTrimSTFT = (parseInt(match[1], 16) / 1.28) - 100;
                 marcarSensorSuportado('fuelTrimSTFT', leiturasOBD.fuelTrimSTFT, '0106');
             }
         }
 
-        if (line.includes("41 07")) {
-            const match = line.match(/41 07 ([0-9A-F]{2})/);
+        if (line.startsWith("41 07")) {
+            const match = line.match(/^41 07 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.fuelTrimLTFT = (parseInt(match[1], 16) / 1.28) - 100;
                 marcarSensorSuportado('fuelTrimLTFT', leiturasOBD.fuelTrimLTFT, '0107');
             }
         }
 
-        if (line.includes("41 0B")) {
-            const match = line.match(/41 0B ([0-9A-F]{2})/);
+        if (line.startsWith("41 0B")) {
+            const match = line.match(/^41 0B ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.pressaoMAP = parseInt(match[1], 16);
                 marcarSensorSuportado('pressaoMAP', leiturasOBD.pressaoMAP, '010B');
             }
         }
 
-        if (line.includes("41 0A")) {
-            const match = line.match(/41 0A ([0-9A-F]{2})/);
+        if (line.startsWith("41 0A")) {
+            const match = line.match(/^41 0A ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.pressaoCombustivel = parseInt(match[1], 16) * 3;
                 marcarSensorSuportado('pressaoCombustivel', leiturasOBD.pressaoCombustivel, '010A');
             }
         }
 
-        if (line.includes("41 0E")) {
-            const match = line.match(/41 0E ([0-9A-F]{2})/);
+        if (line.startsWith("41 0E")) {
+            const match = line.match(/^41 0E ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.pontoIgnicao = (parseInt(match[1], 16) / 2) - 64;
                 marcarSensorSuportado('pontoIgnicao', leiturasOBD.pontoIgnicao, '010E');
             }
         }
 
-        if (line.includes("41 46")) {
-            const match = line.match(/41 46 ([0-9A-F]{2})/);
+        if (line.startsWith("41 46")) {
+            const match = line.match(/^41 46 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempAmbiente = parseInt(match[1], 16) - 40;
                 marcarSensorSuportado('tempAmbiente', leiturasOBD.tempAmbiente, '0146');
             }
         }
 
-        if (line.includes("41 2F")) {
-            const match = line.match(/41 2F ([0-9A-F]{2})/);
+        if (line.startsWith("41 2F")) {
+            const match = line.match(/^41 2F ([0-9A-F]{2})/);
             if (match) {
                 const nivelAnterior = leiturasOBD.nivelCombustivel;
                 const novoNivel = parseInt(match[1], 16) / 2.55;
@@ -2571,8 +2731,8 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.includes("41 01")) {
-            const match = line.match(/41 01 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 01")) {
+            const match = line.match(/^41 01 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 const byteA = parseInt(match[1], 16);
                 leiturasOBD.statusMIL = (byteA & 0x80) !== 0;
@@ -2582,155 +2742,154 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
-        if (line.includes("41 03")) {
-            const match = line.match(/41 03 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 03")) {
+            const match = line.match(/^41 03 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 const byteA = parseInt(match[1], 16);
                 const byteB = parseInt(match[2], 16);
-                const fuelStatus1 = (byteA >> 4) & 0x0F;
-                const statuses = { 1: 'Open Loop (cold start)', 2: 'Closed Loop', 3: 'Open Loop (lean)', 4: 'Open Loop (rich)', 5: 'Closed Loop (fault)', 6: '--' };
-                leiturasOBD.statusSistemaComb = statuses[fuelStatus1] || '--';
+                // SAE J1979 PID 03: o BYTE inteiro é o estado (01/02/04/08/10).
+                const statuses = { 1: 'Open Loop (cold start)', 2: 'Closed Loop', 4: 'Open Loop (carga/corte)', 8: 'Open Loop (falha)', 16: 'Closed Loop (falha)' };
+                leiturasOBD.statusSistemaComb = statuses[byteA] || statuses[byteB] || '--';
                 marcarSensorSuportado('statusSistemaComb', leiturasOBD.statusSistemaComb, '0103');
             }
         }
 
-        if (line.includes("41 21")) {
-            const match = line.match(/41 21 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 21")) {
+            const match = line.match(/^41 21 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.distDesdeDTC = (parseInt(match[1], 16) * 256) + parseInt(match[2], 16);
                 marcarSensorSuportado('distDesdeDTC', leiturasOBD.distDesdeDTC, '0121');
             }
         }
 
-        if (line.includes("41 4D")) {
-            const match = line.match(/41 4D ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 4D")) {
+            const match = line.match(/^41 4D ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempoDesdeUltimaPartida = (parseInt(match[1], 16) * 256) + parseInt(match[2], 16);
                 marcarSensorSuportado('tempoDesdeUltimaPartida', leiturasOBD.tempoDesdeUltimaPartida, '014D');
             }
         }
 
-        if (line.includes("41 4E")) {
-            const match = line.match(/41 4E ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 4E")) {
+            const match = line.match(/^41 4E ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempoDesdeDTC = (parseInt(match[1], 16) * 256) + parseInt(match[2], 16);
                 marcarSensorSuportado('tempoDesdeDTC', leiturasOBD.tempoDesdeDTC, '014E');
             }
         }
 
-        if (line.includes("41 14")) {
-            const match = line.match(/41 14 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 14")) {
+            const match = line.match(/^41 14 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
-                leiturasOBD.o2Sensor1 = parseInt(match[2], 16) / 200;
+                leiturasOBD.o2Sensor1 = parseInt(match[1], 16) / 200;
                 leiturasOBD.nivelO2 = parseFloat(leiturasOBD.o2Sensor1);
                 marcarSensorSuportado('o2Sensor1', leiturasOBD.o2Sensor1, '0114');
                 marcarSensorSuportado('nivelO2', leiturasOBD.nivelO2, '0114');
             }
         }
 
-        if (line.includes("41 15")) {
-            const match = line.match(/41 15 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 15")) {
+            const match = line.match(/^41 15 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
-                leiturasOBD.o2Sensor2 = parseInt(match[2], 16) / 200;
+                leiturasOBD.o2Sensor2 = parseInt(match[1], 16) / 200;
                 marcarSensorSuportado('o2Sensor2', leiturasOBD.o2Sensor2, '0115');
             }
         }
 
-        if (line.includes("41 16")) {
-            const match = line.match(/41 16 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 16")) {
+            const match = line.match(/^41 16 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
-                leiturasOBD.o2Sensor3 = parseInt(match[2], 16) / 200;
+                leiturasOBD.o2Sensor3 = parseInt(match[1], 16) / 200;
                 marcarSensorSuportado('o2Sensor3', leiturasOBD.o2Sensor3, '0116');
             }
         }
 
-        if (line.includes("41 17")) {
-            const match = line.match(/41 17 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 17")) {
+            const match = line.match(/^41 17 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
-                leiturasOBD.o2Sensor4 = parseInt(match[2], 16) / 200;
+                leiturasOBD.o2Sensor4 = parseInt(match[1], 16) / 200;
                 marcarSensorSuportado('o2Sensor4', leiturasOBD.o2Sensor4, '0117');
             }
         }
 
         // --- NOVOS PIDs (expansão) ---
-        if (line.includes("41 10")) {
-            const match = line.match(/41 10 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 10")) {
+            const match = line.match(/^41 10 ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.maf = ((parseInt(match[1], 16) * 256) + parseInt(match[2], 16)) / 100;
                 marcarSensorSuportado('maf', leiturasOBD.maf, '0110');
             }
         }
 
-        if (line.includes("41 52")) {
-            const match = line.match(/41 52 ([0-9A-F]{2})/);
+        if (line.startsWith("41 52")) {
+            const match = line.match(/^41 52 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.etanolPercent = (parseInt(match[1], 16) * 100) / 255;
                 marcarSensorSuportado('etanolPercent', leiturasOBD.etanolPercent, '0152');
             }
         }
 
-        if (line.includes("41 5C")) {
-            const match = line.match(/41 5C ([0-9A-F]{2})/);
+        if (line.startsWith("41 5C")) {
+            const match = line.match(/^41 5C ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempOleo = parseInt(match[1], 16) - 40;
                 marcarSensorSuportado('tempOleo', leiturasOBD.tempOleo, '015C');
             }
         }
 
-        if (line.includes("41 5E")) {
-            const match = line.match(/41 5E ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 5E")) {
+            const match = line.match(/^41 5E ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.consumoRealLh = ((parseInt(match[1], 16) * 256) + parseInt(match[2], 16)) / 20;
                 marcarSensorSuportado('consumoRealLh', leiturasOBD.consumoRealLh, '015E');
             }
         }
 
-        if (line.includes("41 33")) {
-            const match = line.match(/41 33 ([0-9A-F]{2})/);
+        if (line.startsWith("41 33")) {
+            const match = line.match(/^41 33 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.pressaoBarometrica = parseInt(match[1], 16);
                 marcarSensorSuportado('pressaoBarometrica', leiturasOBD.pressaoBarometrica, '0133');
             }
         }
 
-        if (line.includes("41 3C")) {
-            const match = line.match(/41 3C ([0-9A-F]{2}) ([0-9A-F]{2})/);
+        if (line.startsWith("41 3C")) {
+            const match = line.match(/^41 3C ([0-9A-F]{2}) ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.tempCatalisador = ((parseInt(match[1], 16) * 256) + parseInt(match[2], 16)) / 10 - 40;
                 marcarSensorSuportado('tempCatalisador', leiturasOBD.tempCatalisador, '013C');
             }
         }
 
-        if (line.includes("41 61")) {
-            const match = line.match(/41 61 ([0-9A-F]{2})/);
+        if (line.startsWith("41 61")) {
+            const match = line.match(/^41 61 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.torqueSolicitado = parseInt(match[1], 16) - 125;
                 marcarSensorSuportado('torqueSolicitado', leiturasOBD.torqueSolicitado, '0161');
             }
         }
 
-        if (line.includes("41 62")) {
-            const match = line.match(/41 62 ([0-9A-F]{2})/);
+        if (line.startsWith("41 62")) {
+            const match = line.match(/^41 62 ([0-9A-F]{2})/);
             if (match) {
                 leiturasOBD.torqueReal = parseInt(match[1], 16) - 125;
                 marcarSensorSuportado('torqueReal', leiturasOBD.torqueReal, '0162');
             }
         }
 
-        // --- FIX: Removed random overrides, added real consumption calculation ---
-        if ((!leiturasOBD.statusSistemaComb || leiturasOBD.statusSistemaComb === '--') && isSensorSupported('tensaoBateria')) {
-            leiturasOBD.statusSistemaComb = leiturasOBD.tensaoBateria < 11.5 ? 'Open Loop' : 'Closed Loop';
-            marcarSensorSuportado('statusSistemaComb', leiturasOBD.statusSistemaComb, 'DERIVED');
-        }
+        // Status do sistema de combustível só vem do PID 03 — nunca derivado
+        // da tensão da bateria.
         const cargaReal = getSensorValue('cargaMotor');
         const rpmReal = getSensorValue('rpm');
         const consumoReal = getSensorValue('consumoRealLh');
         if (consumoReal !== null) {
             marcarSensorSuportado('consumoInstantaneo', Math.max(0, consumoReal), '015E');
-        } else if (cargaReal !== null && rpmReal !== null) {
-            const baseConsumo = 2 + (cargaReal / 100) * 6 + (rpmReal / 8000) * 3;
-            leiturasOBD.consumoEsperado = Math.max(1.5, baseConsumo);
-            marcarSensorSuportado('consumoInstantaneo', leiturasOBD.consumoEsperado, 'DERIVED');
+        } else if (cargaReal !== null && rpmReal !== null && rpmReal > 300) {
+            // Estimativa grosseira: fica em consumoEsperado, NÃO vira sensor
+            // suportado nem alimenta acumulador como se fosse medição.
+            const baseConsumo = 0.6 + (cargaReal / 100) * 6 + (rpmReal / 8000) * 3;
+            leiturasOBD.consumoEsperado = baseConsumo;
+            leiturasOBD.consumoInstantaneo = null;
         } else {
             // Sem dados reais suficientes - não inventar consumo
             if (!isSensorSupported('consumoRealLh')) leiturasOBD.consumoInstantaneo = null;
@@ -2755,113 +2914,124 @@ function toggleObdMode(isSimulated) {
     }
 }
 
-function limparDTCs() {
-    try { window.__lastDtcCodes = []; } catch(e) {}
-    const kmAtual = localStorage.getItem("car_km");
-    if (!confirm("Isso irá limpar todos os códigos de falha (DTCs) da ECU.\n\nDeseja continuar?")) return;
+async function limparDTCs() {
+    if (!confirm("Isso irá limpar todos os códigos de falha (DTCs) da ECU.\n\nAtenção: também apaga freeze frame e os monitores de prontidão (readiness), que só voltam após rodar com o carro.\n\nDeseja continuar?")) return;
 
     if (modoSimulacao) {
-        showToast("DTCs limpos com sucesso (simulado).", "success");
-        document.getElementById('scan-result').classList.add('hidden');
-        document.getElementById('scan-idle').classList.remove('hidden');
+        try { window.__lastDtcCodes = []; } catch(e) {}
+        showToast("DTCs limpos (simulado — nenhum comando foi enviado a um carro real).", "success");
+        document.getElementById('scan-result')?.classList.add('hidden');
+        document.getElementById('scan-idle')?.classList.remove('hidden');
+        return;
+    }
+    if (!tipoConexao) {
+        showToast("Conecte ao carro antes de limpar os DTCs.", "error");
         return;
     }
 
+    const kmAtual = localStorage.getItem("car_km");
     showToast("Limpando DTCs da ECU...", "info");
-    sendElmCommand("04").then(() => {
-        setTimeout(() => {
-            if (kmAtual) {
-                localStorage.setItem("car_km", kmAtual);
-                if (typeof getVeiculos === 'function') {
-                    const v = getVeiculos(); const i = getIdxAtivo();
-                    if (v[i]) { v[i].km = parseInt(kmAtual); salvarVeiculos(v); }
-                }
-            }
-            showToast("DTCs limpos com sucesso!", "success");
-            document.getElementById('scan-result').classList.add('hidden');
-            document.getElementById('scan-idle').classList.remove('hidden');
-            sendElmCommand("0101");
-        }, 1000);
-    }).catch(() => {
-        if (kmAtual) {
-            localStorage.setItem("car_km", kmAtual);
-            if (typeof getVeiculos === 'function') {
-                const v = getVeiculos(); const i = getIdxAtivo();
-                if (v[i]) { v[i].km = parseInt(kmAtual); salvarVeiculos(v); }
-            }
+    _limpezaDtcConfirmada = null;
+    const respondeu = await sendElmCommand("04");
+    // Só declara sucesso com a confirmação "44" da ECU. Timeout, 7F ou
+    // desconexão são falha explícita, nunca sucesso presumido.
+    if (!respondeu || _limpezaDtcConfirmada !== true) {
+        showToast("A ECU não confirmou a limpeza. Os códigos podem continuar lá — tente de novo com a ignição ligada.", "error", 8000);
+        return;
+    }
+    try { window.__lastDtcCodes = []; window.__lastDtcScanAt = Date.now(); } catch(e) {}
+    if (kmAtual) {
+        localStorage.setItem("car_km", kmAtual);
+        if (typeof getVeiculos === 'function') {
+            const v = getVeiculos(); const i = getIdxAtivo();
+            if (v[i]) { v[i].km = parseInt(kmAtual); salvarVeiculos(v); }
         }
-        showToast("Erro ao limpar DTCs.", "error");
-    });
+    }
+    showToast("DTCs limpos e confirmados pela ECU!", "success");
+    document.getElementById('scan-result')?.classList.add('hidden');
+    document.getElementById('scan-idle')?.classList.remove('hidden');
+    sendElmCommand("0101");
+    runScanner(); // re-escaneia para provar o estado pós-limpeza
 }
 
 // Nova versão do scanner acoplada ao novo layout preditivo
 function runScanner() {
-    document.getElementById('scan-idle').classList.add('hidden');
-    document.getElementById('scan-result').classList.add('hidden');
-    document.getElementById('scan-active').classList.remove('hidden');
-    
+    document.getElementById('scan-idle')?.classList.add('hidden');
+    document.getElementById('scan-result')?.classList.add('hidden');
+    document.getElementById('scan-active')?.classList.remove('hidden');
+
     if (!modoSimulacao) {
-        sendElmCommand("03");
+        if (!tipoConexao) {
+            document.getElementById('scan-active')?.classList.add('hidden');
+            document.getElementById('scan-result')?.classList.remove('hidden');
+            const res = document.getElementById('scan-result-content');
+            if (res) res.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Sem conexão com o carro</div>
+                <p style="font-size:12px; margin:5px 0 15px;">Conecte o adaptador ELM327 para ler os códigos de falha. Sem leitura, não é possível dizer se há falhas.</p>`;
+            return;
+        }
+        _scanDtcEmAndamento = true;
+        _scanNoDataShown = false;
+        sendElmCommand("03").then(() => {
+            // Se nada renderizou (timeout/fragmentação), avisa em vez de girar para sempre.
+            setTimeout(() => {
+                if (!_scanDtcEmAndamento) return;
+                _scanDtcEmAndamento = false;
+                document.getElementById('scan-active')?.classList.add('hidden');
+                document.getElementById('scan-result')?.classList.remove('hidden');
+                const res = document.getElementById('scan-result-content');
+                if (res) res.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Sem resposta da ECU</div>
+                    <p style="font-size:12px; margin:5px 0 15px;">A leitura de códigos não retornou. Isso NÃO significa ausência de falhas — verifique a ignição e tente de novo.</p>`;
+            }, 1500);
+        });
         return;
     }
 
     setTimeout(() => {
-        document.getElementById('scan-active').classList.add('hidden');
-        document.getElementById('scan-result').classList.remove('hidden');
-        
+        document.getElementById('scan-active')?.classList.add('hidden');
+        document.getElementById('scan-result')?.classList.remove('hidden');
+
         const res = document.getElementById('scan-result-content');
-        res.innerHTML = `<div style="color:var(--danger); font-weight:800; font-size:10px; margin-bottom:8px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Falhas Detectadas:</div>`;
+        if (!res) return;
+        res.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; margin-bottom:8px; text-transform:uppercase;"><i class="fas fa-flask"></i> Falha simulada (não é leitura do seu carro):</div>`;
         res.innerHTML += gerarHtmlErroTorque("P0300");
-        res.innerHTML += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[3]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
+        res.innerHTML += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[4]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
         res.innerHTML += `<button class="btn-main" style="background:var(--danger); color:#fff; font-size:10px; padding:8px 12px; margin-top:8px; margin-left:5px;" onclick="limparDTCs()">🗑 Limpar DTCs</button>`;
-
-        adicionarAosNecessarios('Jogo de Velas de Ignição', 'Falha P0300 Detectada', 0, 'Crítica', 15);
-        adicionarAosNecessarios('Bobina de Ignição', 'Falha P0300 Detectada', 0, 'Crítica', 15);
-
-        renderizarPlanoNecessidades();
-
-        const btnShop = document.querySelector("#scan-result button");
-        if (btnShop) {
-            btnShop.onclick = () => {
-                nav('shop', document.querySelectorAll('.dock-item')[3]);
-                alternarSubAbaPecas('sacola');
-            };
-        }
+        // Simulação não adiciona peças reais à sacola do usuário.
     }, 2000);
 }
 
 const SENSORES_OBD = [
     { id: 'rpm', label: 'RPM Motor', icon: '⚙️', unit: '', decimals: 0, min: 0, max: 8000, critico: [6500, 8000], alerta: [5500, 6500] },
-    { id: 'velocidade', label: 'Velocidade', icon: '🚗', unit: 'km/h', decimals: 0, min: 0, max: 220, critico: [180, 220], alerta: [140, 180] },
+    { id: 'velocidade', label: 'Velocidade', icon: '🚗', unit: 'km/h', decimals: 0, min: 0, max: 260, critico: [], alerta: [] },
     { id: 'tempMotor', label: 'Temp. Motor', icon: '🌡️', unit: '°C', decimals: 1, min: -40, max: 120, critico: [105, 120], alerta: [95, 105] },
-    { id: 'tensaoBateria', label: 'Tensão Bateria', icon: '🔋', unit: 'V', decimals: 1, min: 10, max: 16, critico: [10, 11.5], alerta: [11.5, 12.0] },
-    { id: 'cargaMotor', label: 'Carga Motor', icon: '📊', unit: '%', decimals: 0, min: 0, max: 100, critico: [90, 100], alerta: [75, 90] },
-    { id: 'posAcelerador', label: 'Pos. Acelerador', icon: '⬆️', unit: '%', decimals: 0, min: 0, max: 100, critico: [90, 100], alerta: [75, 90] },
+    { id: 'tensaoBateria', label: 'Tensão Bateria', icon: '🔋', unit: 'V', decimals: 1, min: 0, max: 20, critico: [0, 11.5], alerta: [11.5, 12.0], criticoAlto: [15.0, 20], alertaAlto: [14.8, 15.0] },
+    { id: 'cargaMotor', label: 'Carga Motor', icon: '📊', unit: '%', decimals: 0, min: 0, max: 100, critico: [], alerta: [] },
+    { id: 'posAcelerador', label: 'Pos. Acelerador', icon: '⬆️', unit: '%', decimals: 0, min: 0, max: 100, critico: [], alerta: [] },
     { id: 'tempArAdmissao', label: 'Temp. Admissão', icon: '💨', unit: '°C', decimals: 1, min: 0, max: 80, critico: [60, 80], alerta: [50, 60] },
     { id: 'pressaoMAP', label: 'Pressão MAP', icon: '🔴', unit: 'kPa', decimals: 0, min: 0, max: 110, critico: [95, 110], alerta: [80, 95] },
     { id: 'consumoInstantaneo', label: 'Consumo', icon: '⛽', unit: 'L/h', decimals: 1, min: 0, max: 20, critico: [15, 20], alerta: [10, 15] },
-    { id: 'nivelO2', label: 'Sensor O₂', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [0.01, 0.05], alerta: [0.05, 0.15] },
+    { id: 'nivelO2', label: 'Sensor O₂', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
     { id: 'pontoIgnicao', label: 'Ponto Ignição', icon: '⚡', unit: '°', decimals: 1, min: -64, max: 64, critico: [30, 40], alerta: [25, 30] },
     { id: 'fuelTrimSTFT', label: 'Fuel Trim STFT', icon: '🔧', unit: '%', decimals: 1, min: -30, max: 30, critico: [-30, -20], alerta: [-20, -10], criticoAlto: [20, 30], alertaAlto: [10, 20] },
     { id: 'fuelTrimLTFT', label: 'Fuel Trim LTFT', icon: '🔧', unit: '%', decimals: 1, min: -30, max: 30, critico: [-30, -20], alerta: [-20, -10], criticoAlto: [20, 30], alertaAlto: [10, 20] },
-    { id: 'pressaoCombustivel', label: 'Pressão Comb.', icon: '⛽', unit: 'kPa', decimals: 0, min: 0, max: 600, critico: [150, 250], alerta: [250, 300], criticoAlto: [500, 600], alertaAlto: [450, 500] },
-    { id: 'tempAmbiente', label: 'Temp. Ambiente', icon: '🌍', unit: '°C', decimals: 1, min: -20, max: 55, critico: [-20, -10], alerta: [-10, 0], criticoAlto: [45, 55], alertaAlto: [40, 45] },
+    { id: 'pressaoCombustivel', label: 'Pressão Comb.', icon: '⛽', unit: 'kPa', decimals: 0, min: 0, max: 765, critico: [0, 250], alerta: [250, 300], criticoAlto: [500, 765], alertaAlto: [450, 500] },
+    { id: 'tempAmbiente', label: 'Temp. Ambiente', icon: '🌍', unit: '°C', decimals: 1, min: -40, max: 60, critico: [], alerta: [] },
     { id: 'deslizamentoEmbreagem', label: 'Embreagem', icon: '🔗', unit: '%', decimals: 1, min: 0, max: 30, critico: [15, 30], alerta: [8, 15] },
     { id: 'distDesdeDTC', label: 'Dist. desde DTCs', icon: '📏', unit: 'km', decimals: 0, min: 0, max: 65535, critico: [], alerta: [] },
-    { id: 'tempoDesdeUltimaPartida', label: 'Tempo Motor', icon: '⏱️', unit: 'min', decimals: 0, min: 0, max: 1440, critico: [480, 1440], alerta: [360, 480] },
+    { id: 'tempoDesdeUltimaPartida', label: 'Tempo c/ MIL acesa', icon: '⏱️', unit: 'min', decimals: 0, min: 0, max: 1440, critico: [480, 1440], alerta: [360, 480] },
     { id: 'tempoDesdeDTC', label: 'Tempo desde DTCs', icon: '📅', unit: 'min', decimals: 0, min: 0, max: 65535, critico: [], alerta: [] },
-    { id: 'o2Sensor1', label: 'Sensor O₂ (B1S1)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [0.01, 0.05], alerta: [0.05, 0.15] },
-    { id: 'o2Sensor2', label: 'Sensor O₂ (B1S2)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [0.01, 0.05], alerta: [0.05, 0.15] },
-    { id: 'o2Sensor3', label: 'Sensor O₂ (B2S1)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [0.01, 0.05], alerta: [0.05, 0.15] },
-    { id: 'o2Sensor4', label: 'Sensor O₂ (B2S2)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [0.01, 0.05], alerta: [0.05, 0.15] },
-    { id: 'maf', label: 'Vazão MAF', icon: '💨', unit: 'g/s', decimals: 1, min: 0, max: 200, critico: [150, 200], alerta: [120, 150] },
+    { id: 'o2Sensor1', label: 'Sensor O₂ (B1S1)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
+    { id: 'o2Sensor2', label: 'Sensor O₂ (B1S2)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
+    { id: 'o2Sensor3', label: 'Sensor O₂ (B1S3)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
+    { id: 'o2Sensor4', label: 'Sensor O₂ (B1S4)', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
+    { id: 'maf', label: 'Vazão MAF', icon: '💨', unit: 'g/s', decimals: 1, min: 0, max: 655, critico: [], alerta: [] },
     { id: 'etanolPercent', label: '% Etanol', icon: '⛽', unit: '%', decimals: 0, min: 0, max: 100, critico: [], alerta: [] },
-    { id: 'tempOleo', label: 'Temp. Óleo', icon: '🛢️', unit: '°C', decimals: 0, min: 40, max: 150, critico: [130, 150], alerta: [115, 130] },
+    { id: 'tempOleo', label: 'Temp. Óleo', icon: '🛢️', unit: '°C', decimals: 0, min: -40, max: 160, critico: [130, 160], alerta: [115, 130] },
     { id: 'consumoRealLh', label: 'Consumo Real', icon: '⛽', unit: 'L/h', decimals: 1, min: 0, max: 30, critico: [20, 30], alerta: [15, 20] },
-    { id: 'pressaoBarometrica', label: 'Pressão Barom.', icon: '🌍', unit: 'kPa', decimals: 0, min: 80, max: 110, critico: [80, 85], alerta: [85, 90] },
+    { id: 'pressaoBarometrica', label: 'Pressão Barom.', icon: '🌍', unit: 'kPa', decimals: 0, min: 50, max: 110, critico: [], alerta: [] },
     { id: 'tempCatalisador', label: 'Temp. Catalisador', icon: '🔥', unit: '°C', decimals: 0, min: 0, max: 1000, critico: [850, 1000], alerta: [750, 850] },
-    { id: 'torqueSolicitado', label: 'Torque Solicitado', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [100, 130], alerta: [80, 100] },
-    { id: 'torqueReal', label: 'Torque Real', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [100, 130], alerta: [80, 100] }
+    { id: 'torqueSolicitado', label: 'Torque Solicitado', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [], alerta: [] },
+    { id: 'torqueReal', label: 'Torque Real', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [], alerta: [] }
 ];
 
 // Inicializa status de sensores (todos unknown até leitura real)
@@ -4159,7 +4329,8 @@ function renderizarAnaliseCilindros() {
 function carregarAbastecimentos() {
     try {
         const chave = (typeof chaveV === 'function') ? chaveV("abastecimentos") : "car_abastecimentos";
-        abastecimentos = JSON.parse(localStorage.getItem(chave) || "[]");
+        const dados = JSON.parse(localStorage.getItem(chave) || "[]");
+        abastecimentos = Array.isArray(dados) ? dados.filter(a => a && typeof a === 'object') : [];
     } catch (e) {
         abastecimentos = [];
     }
@@ -4167,7 +4338,13 @@ function carregarAbastecimentos() {
 
 function salvarAbastecimentos() {
     const chave = (typeof chaveV === 'function') ? chaveV("abastecimentos") : "car_abastecimentos";
-    localStorage.setItem(chave, JSON.stringify(abastecimentos));
+    try { localStorage.setItem(chave, JSON.stringify(abastecimentos)); if (typeof marcarDadosAtualizados === 'function') marcarDadosAtualizados(); }
+    catch (e) { showToast("Não foi possível salvar: armazenamento cheio.", "error"); }
+}
+function _snapVal(id, casas) {
+    if (modoSimulacao) return null;
+    const v = (typeof getSensorValue === 'function') ? getSensorValue(id) : null;
+    return (v === null || v === undefined || Number.isNaN(v)) ? null : parseFloat(Number(v).toFixed(casas));
 }
 
 function obterPosicaoAtual() {
@@ -4187,9 +4364,7 @@ function obterPosicaoAtual() {
 
 async function reverseGeocode(lat, lng) {
     try {
-        const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&accept-language=pt-BR`, {
-            headers: { 'User-Agent': 'AutoGestaoX/1.0' }
-        });
+        const resp = await (typeof fetchComTimeout === 'function' ? fetchComTimeout : fetch)(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&accept-language=pt-BR`, {}, 8000);
         if (!resp.ok) return null;
         const data = await resp.json();
         return data;
@@ -4199,21 +4374,25 @@ async function reverseGeocode(lat, lng) {
 async function buscarPostosProximos(lat, lng) {
     try {
         const raio = 500;
-        const query = `[out:json][timeout:10];node["amenity"="fuel"](around:${raio},${lat},${lng});out body;`;
-        const resp = await fetch(`https://overpass-api.de/api/interpreter`, {
+        const query = `[out:json][timeout:10];(node["amenity"="fuel"](around:${raio},${lat},${lng});way["amenity"="fuel"](around:${raio},${lat},${lng}););out center tags;`;
+        const resp = await (typeof fetchComTimeout === 'function' ? fetchComTimeout : fetch)(`https://overpass-api.de/api/interpreter`, {
             method: 'POST',
             body: `data=${encodeURIComponent(query)}`,
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-        });
+        }, 12000);
         if (!resp.ok) return [];
         const data = await resp.json();
-        return data.elements.map(e => ({
-            nome: e.tags?.name || e.tags?.brand || 'Posto sem nome',
-            marca: e.tags?.brand || e.tags?.operator || e.tags?.['brand:pt'] || e.tags?.network || '',
-            lat: e.lat,
-            lng: e.lon,
-            distancia: Math.round(haversineDist(lat, lng, e.lat, e.lng))
-        })).sort((a, b) => a.distancia - b.distancia);
+        return (data.elements || []).map(e => {
+            const elat = e.lat ?? e.center?.lat;
+            const elng = e.lon ?? e.center?.lon;
+            return {
+                nome: e.tags?.name || e.tags?.brand || 'Posto sem nome',
+                marca: e.tags?.brand || e.tags?.operator || e.tags?.['brand:pt'] || e.tags?.network || '',
+                lat: elat,
+                lng: elng,
+                distancia: (elat == null || elng == null) ? Infinity : Math.round(haversineDist(lat, lng, elat, elng))
+            };
+        }).filter(p => Number.isFinite(p.distancia)).sort((a, b) => a.distancia - b.distancia);
     } catch(e) { return []; }
 }
 
@@ -4231,6 +4410,7 @@ function sugerirPostoHistorico() {
 }
 
 async function detectarAbastecimento(nivelAntes, nivelDepois) {
+    if (modoSimulacao) return; // simulação nunca grava abastecimento real
     if (nivelAntes === null || nivelAntes === undefined) return;
     if (nivelDepois > nivelAntes + 10) {
         const tanqueCap = getTanqueCapacidade ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
@@ -4262,8 +4442,8 @@ async function detectarAbastecimento(nivelAntes, nivelDepois) {
                 tempCatalisador: hasSensorValue('tempCatalisador') ? parseFloat(leiturasOBD.tempCatalisador.toFixed(0)) : (hasSensorValue('tempPosCatalisador') ? parseFloat(leiturasOBD.tempPosCatalisador.toFixed(0)) : null),
                 tempMotor: hasSensorValue('tempMotor') ? parseFloat(leiturasOBD.tempMotor.toFixed(1)) : null,
                 pressaoMAP: hasSensorValue('pressaoMAP') ? parseFloat(leiturasOBD.pressaoMAP.toFixed(0)) : null,
-                etanolPercent: parseFloat(leiturasOBD.etanolPercent.toFixed(0)),
-                o2Sensor1: parseFloat(leiturasOBD.o2Sensor1.toFixed(2)),
+                etanolPercent: _snapVal('etanolPercent', 0),
+                o2Sensor1: _snapVal('o2Sensor1', 2),
                 o2Oscilacao: calcularOscilacaoO2()
             }
         };
@@ -4282,7 +4462,7 @@ async function detectarAbastecimento(nivelAntes, nivelDepois) {
 async function registrarAbastecimentoManual(prefill) {
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Abriu registro de abastecimento');
     const kmAtual = getKmAtual ? getKmAtual() : (parseInt(localStorage.getItem("car_km")) || 0);
-    const nivelAtual = leiturasOBD.nivelCombustivel || 50;
+    const nivelAtual = (typeof getSensorValue === 'function' && !modoSimulacao) ? getSensorValue('nivelCombustivel') : null;
     const tanqueCap = getTanqueCapacidade ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
     const posicao = await obterPosicaoAtual();
     const historico = sugerirPostoHistorico();
@@ -4292,10 +4472,12 @@ async function registrarAbastecimentoManual(prefill) {
     if (posicao) {
         showToast("🔍 Buscando postos próximos...", "info");
         postosProximos = await buscarPostosProximos(posicao.lat, posicao.lng);
-        const geo = await reverseGeocode(posicao.lat, posicao.lng);
-        if (geo?.address) {
-            const a = geo.address;
-            nomeDetectado = a.fuel || a.shop || a.amenity || a.road || '';
+        if (!nomeDetectado) {
+            const geo = await reverseGeocode(posicao.lat, posicao.lng);
+            if (geo?.address) {
+                const a = geo.address;
+                nomeDetectado = a.fuel || a.shop || a.amenity || '';
+            }
         }
     }
 
@@ -4363,7 +4545,7 @@ async function registrarAbastecimentoManual(prefill) {
                 <button class="btn-main" onclick="confirmarAbastecimento()" style="padding:10px;">Salvar</button>
             </div>
 
-            ${posicao ? `<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">📍 GPS: ${posicao.lat}, ${posicao.lng} (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
+            ${posicao ? `<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">📍 Localização detectada (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
         </div>
     `;
     document.body.appendChild(modal);
@@ -4398,11 +4580,12 @@ function fecharModalAbast() {
 
 async function confirmarAbastecimento() {
     const litros = parseFloat(document.getElementById('abast-litros').value) || 0;
-    if (litros <= 0) { showToast("Quantidade inválida.", "error"); return; }
+    if (!(litros > 0)) { showToast("Quantidade inválida.", "error"); return; }
 
     const kmAtual = getKmAtual ? getKmAtual() : (parseInt(localStorage.getItem("car_km")) || 0);
-    const nivelAtual = leiturasOBD.nivelCombustivel || 50;
+    const nivelAtual = (typeof getSensorValue === 'function' && !modoSimulacao) ? getSensorValue('nivelCombustivel') : null;
     const tanqueCap = getTanqueCapacidade ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
+    if (tanqueCap > 0 && litros > tanqueCap * 1.2 && !confirm(`Litros (${litros}) acima da capacidade do tanque (${tanqueCap}L). Salvar mesmo assim?`)) return;
     const posicao = await obterPosicaoAtual();
 
     const posto = document.getElementById('abast-posto').value || "";
@@ -4413,24 +4596,24 @@ async function confirmarAbastecimento() {
     const abast = {
         data: new Date().toISOString(),
         litros: litros,
-        nivelAntes: parseFloat(nivelAtual.toFixed(1)),
-        nivelDepois: parseFloat(Math.min(100, nivelAtual + (litros / tanqueCap * 100)).toFixed(1)),
+        nivelAntes: nivelAtual === null ? null : parseFloat(nivelAtual.toFixed(1)),
+        nivelDepois: nivelAtual === null ? null : parseFloat(Math.min(100, nivelAtual + (litros / tanqueCap * 100)).toFixed(1)),
         km: kmInput,
         posto: posto,
         precoLitro: precoLitro || undefined,
         custoTotal: custoTotal || undefined,
         geo: posicao,
         snapshot: {
-            fuelTrimSTFT: parseFloat(leiturasOBD.fuelTrimSTFT.toFixed(1)),
-            fuelTrimLTFT: parseFloat(leiturasOBD.fuelTrimLTFT.toFixed(1)),
-            consumo: parseFloat(leiturasOBD.consumoInstantaneo.toFixed(1)),
-            nivelO2: parseFloat(leiturasOBD.nivelO2.toFixed(2)),
-            tempCatalisador: parseFloat((leiturasOBD.tempCatalisador || leiturasOBD.tempPosCatalisador || 0).toFixed(0)),
-            tempMotor: parseFloat(leiturasOBD.tempMotor.toFixed(1)),
-            pressaoMAP: parseFloat(leiturasOBD.pressaoMAP.toFixed(0)),
-            etanolPercent: parseFloat(leiturasOBD.etanolPercent.toFixed(0)),
-            o2Sensor1: parseFloat(leiturasOBD.o2Sensor1.toFixed(2)),
-            o2Oscilacao: calcularOscilacaoO2()
+            fuelTrimSTFT: _snapVal('fuelTrimSTFT', 1),
+            fuelTrimLTFT: _snapVal('fuelTrimLTFT', 1),
+            consumo: _snapVal('consumoInstantaneo', 1),
+            nivelO2: _snapVal('nivelO2', 2),
+            tempCatalisador: _snapVal('tempCatalisador', 0) ?? _snapVal('tempPosCatalisador', 0),
+            tempMotor: _snapVal('tempMotor', 1),
+            pressaoMAP: _snapVal('pressaoMAP', 0),
+            etanolPercent: _snapVal('etanolPercent', 0),
+            o2Sensor1: _snapVal('o2Sensor1', 2),
+            o2Oscilacao: modoSimulacao ? null : calcularOscilacaoO2()
         }
     };
 
@@ -4454,6 +4637,8 @@ function editarAbastecimento(index, litros, posto) {
 }
 
 function removerAbastecimento(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= abastecimentos.length) return;
+    if (!confirm("Remover este abastecimento do histórico?")) return;
     abastecimentos.splice(index, 1);
     salvarAbastecimentos();
     showToast("Abastecimento removido.", "info");
@@ -4464,9 +4649,11 @@ function calcularKmPorLitro() {
     if (real) return real;
 
     if (abastecimentos.length < 2) return null;
-    const ordenado = [...abastecimentos].sort((a, b) => a.km - b.km);
-    let totalKm = ordenado[ordenado.length - 1].km - ordenado[0].km;
-    let totalLitros = ordenado.slice(1).reduce((sum, a) => sum + (a.litros || 0), 0);
+    const validos = abastecimentos.filter(a => Number.isFinite(Number(a.km)) && Number.isFinite(Number(a.litros)) && Number(a.litros) > 0);
+    if (validos.length < 2) return null;
+    const ordenado = [...validos].sort((a, b) => Number(a.km) - Number(b.km));
+    let totalKm = Number(ordenado[ordenado.length - 1].km) - Number(ordenado[0].km);
+    let totalLitros = ordenado.slice(1).reduce((sum, a) => sum + Number(a.litros), 0);
     if (totalLitros < 1 || totalKm < 1) return null;
     const kmL = totalKm / totalLitros;
     if (kmL < 2 || kmL > 30) return null;
@@ -4474,8 +4661,8 @@ function calcularKmPorLitro() {
 }
 
 function calcularOscilacaoO2() {
-    const hist = sensorHistory.nivelO2;
-    if (hist.length < 5) return 0;
+    const hist = sensorHistory.nivelO2.filter(v => Number.isFinite(v));
+    if (hist.length < 5) return null;
     let oscilacoes = 0;
     for (let i = 1; i < hist.length; i++) {
         if ((hist[i] > 0.6 && hist[i-1] < 0.4) || (hist[i] < 0.4 && hist[i-1] > 0.6)) {
@@ -4487,129 +4674,146 @@ function calcularOscilacaoO2() {
 
 function calcularPerfilPostos() {
     const perfil = {};
+    const media = (vals, casas) => {
+        const ok = vals.filter(v => Number.isFinite(v));
+        return ok.length ? parseFloat((ok.reduce((a, b) => a + b, 0) / ok.length).toFixed(casas)) : null;
+    };
     abastecimentos.forEach(a => {
         if (!a.posto) return;
         if (!perfil[a.posto]) {
-            perfil[a.posto] = {
-                nome: a.posto, abastecimentos: 0,
-                mediaFuelTrim: 0, mediaConsumo: 0, mediaO2: 0,
-                mediaMAP: 0, mediaEtanol: 0, mediaOscilacaoO2: 0,
-                qualidade: 100, historico: [], melhorPosto: false
-            };
+            perfil[a.posto] = { nome: a.posto, abastecimentos: 0, historico: [], qualidade: null, melhorPosto: false };
         }
         const p = perfil[a.posto];
-        const snap = a.snapshot || {};
         p.abastecimentos++;
-        p.historico.push(snap);
-        p.mediaFuelTrim += Math.abs(snap.fuelTrimLTFT || 0);
-        p.mediaConsumo += snap.consumo || 0;
-        p.mediaO2 += snap.nivelO2 || 0;
-        p.mediaMAP += snap.pressaoMAP || 0;
-        p.mediaEtanol += snap.etanolPercent || 0;
-        p.mediaOscilacaoO2 += snap.o2Oscilacao || 0;
+        p.historico.push(a.snapshot || {});
     });
 
     let melhorQualidade = -1;
-
     Object.values(perfil).forEach(p => {
-        if (p.abastecimentos > 0) {
-            p.mediaFuelTrim = parseFloat((p.mediaFuelTrim / p.abastecimentos).toFixed(1));
-            p.mediaConsumo = parseFloat((p.mediaConsumo / p.abastecimentos).toFixed(1));
-            p.mediaO2 = parseFloat((p.mediaO2 / p.abastecimentos).toFixed(2));
-            p.mediaMAP = parseFloat((p.mediaMAP / p.abastecimentos).toFixed(0));
-            p.mediaEtanol = parseFloat((p.mediaEtanol / p.abastecimentos).toFixed(0));
-            p.mediaOscilacaoO2 = parseFloat((p.mediaOscilacaoO2 / p.abastecimentos).toFixed(0));
+        // Médias só sobre valores presentes: ausência não é zero nem perfeição.
+        p.mediaFuelTrim = media(p.historico.map(s => Number.isFinite(s.fuelTrimLTFT) ? Math.abs(s.fuelTrimLTFT) : null), 1);
+        p.mediaConsumo = media(p.historico.map(s => s.consumo), 1);
+        p.mediaO2 = media(p.historico.map(s => s.nivelO2), 2);
+        p.mediaMAP = media(p.historico.map(s => s.pressaoMAP), 0);
+        p.mediaEtanol = media(p.historico.map(s => s.etanolPercent), 0);
+        p.mediaOscilacaoO2 = media(p.historico.map(s => s.o2Oscilacao), 0);
 
-            let penalidades = 0;
+        const temDados = [p.mediaFuelTrim, p.mediaConsumo, p.mediaOscilacaoO2, p.mediaMAP].some(v => v !== null);
+        if (!temDados) { p.qualidade = null; return; }
+        let penalidades = 0;
+        if (p.mediaFuelTrim !== null) {
             if (p.mediaFuelTrim > 15) penalidades += 30;
             else if (p.mediaFuelTrim > 10) penalidades += 20;
             else if (p.mediaFuelTrim > 5) penalidades += 10;
+        }
+        if (p.mediaConsumo !== null) {
             if (p.mediaConsumo > 12) penalidades += 25;
             else if (p.mediaConsumo > 10) penalidades += 15;
             else if (p.mediaConsumo > 8) penalidades += 8;
-            if (p.mediaOscilacaoO2 < 3) penalidades += 15;
-            if (p.mediaMAP > 80) penalidades += 10;
-
-            p.qualidade = Math.max(0, 100 - penalidades);
-            if (p.qualidade > melhorQualidade) melhorQualidade = p.qualidade;
         }
+        if (p.mediaOscilacaoO2 !== null && p.mediaOscilacaoO2 < 3) penalidades += 15;
+        if (p.mediaMAP !== null && p.mediaMAP > 80) penalidades += 10;
+        p.qualidade = Math.max(0, 100 - penalidades);
+        if (p.abastecimentos >= 2 && p.qualidade > melhorQualidade) melhorQualidade = p.qualidade;
     });
 
     Object.values(perfil).forEach(p => {
-        p.melhorPosto = (p.qualidade === melhorQualidade && p.qualidade > 60);
+        p.melhorPosto = (p.abastecimentos >= 2 && p.qualidade !== null && p.qualidade === melhorQualidade && p.qualidade > 60);
     });
-
     return perfil;
 }
 
 let _baselineCombustivel = null;
 
 function capturarBaselineCombustivel() {
+    if (modoSimulacao) { _baselineCombustivel = null; return; }
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
     _baselineCombustivel = {
-        fuelTrimSTFT: leiturasOBD.fuelTrimSTFT,
-        fuelTrimLTFT: leiturasOBD.fuelTrimLTFT,
-        consumo: leiturasOBD.consumoInstantaneo,
-        nivelO2: leiturasOBD.nivelO2,
-        pressaoMAP: leiturasOBD.pressaoMAP,
+        veiculoId: v ? v.id : null,
+        fuelTrimSTFT: _snapVal('fuelTrimSTFT', 2),
+        fuelTrimLTFT: _snapVal('fuelTrimLTFT', 2),
+        consumo: _snapVal('consumoRealLh', 2),
+        nivelO2: _snapVal('nivelO2', 3),
+        pressaoMAP: _snapVal('pressaoMAP', 0),
         timestamp: Date.now()
     };
 }
 
 function analisarQualidadeCombustivel() {
-    if (!_baselineCombustivel) return null;
+    if (!_baselineCombustivel || modoSimulacao) return null;
     const B = _baselineCombustivel;
-    const L = leiturasOBD;
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    if ((v ? v.id : null) !== B.veiculoId) return null;
+    if (Date.now() - B.timestamp > 7 * 24 * 60 * 60 * 1000) return null;
 
-    const deltaSTFT = Math.abs(L.fuelTrimSTFT - B.fuelTrimSTFT);
-    const deltaLTFT = Math.abs(L.fuelTrimLTFT - B.fuelTrimLTFT);
-    const deltaConsumo = Math.abs(L.consumoInstantaneo - B.consumo);
-    const deltaO2 = Math.abs(L.nivelO2 - B.nivelO2);
-    const deltaMAP = Math.abs(L.pressaoMAP - B.pressaoMAP);
+    const atual = {
+        fuelTrimSTFT: _snapVal('fuelTrimSTFT', 2),
+        fuelTrimLTFT: _snapVal('fuelTrimLTFT', 2),
+        consumo: _snapVal('consumoRealLh', 2),
+        nivelO2: _snapVal('nivelO2', 3),
+        pressaoMAP: _snapVal('pressaoMAP', 0)
+    };
+    const delta = (chave) => (Number.isFinite(atual[chave]) && Number.isFinite(B[chave]))
+        ? Math.abs(atual[chave] - B[chave]) : null;
+    const deltaSTFT = delta('fuelTrimSTFT');
+    const deltaLTFT = delta('fuelTrimLTFT');
+    const deltaConsumo = delta('consumo');
+    const deltaO2 = delta('nivelO2');
+    const deltaMAP = delta('pressaoMAP');
 
-    let scoreSTFT = Math.max(0, 100 - (deltaSTFT * 10));
-    let scoreLTFT = Math.max(0, 100 - (deltaLTFT * 8));
-    let scoreO2 = Math.max(0, 100 - (deltaO2 * 150));
-    let scoreConsumo = Math.max(0, 100 - (deltaConsumo * 15));
+    // Sem pelo menos duas métricas comparáveis, não há índice: ausência de
+    // sensor não pode virar "100, boa qualidade" nem NaN virar "muito ruim".
+    const metricas = [
+        { delta: deltaSTFT, peso: 0.35, fator: 10 },
+        { delta: deltaLTFT, peso: 0.30, fator: 8 },
+        { delta: deltaO2, peso: 0.20, fator: 150 },
+        { delta: deltaConsumo, peso: 0.15, fator: 15 }
+    ].filter(m => m.delta !== null);
+    if (metricas.length < 2) return null;
 
-    const indiceQualidade = (scoreSTFT * 0.35 + scoreLTFT * 0.30 + scoreO2 * 0.20 + scoreConsumo * 0.15);
+    const pesoTotal = metricas.reduce((s, m) => s + m.peso, 0);
+    const score = (d, f) => d === null ? null : Math.max(0, 100 - d * f);
+    const scoreSTFT = score(deltaSTFT, 10);
+    const scoreLTFT = score(deltaLTFT, 8);
+    const scoreO2 = score(deltaO2, 150);
+    const scoreConsumo = score(deltaConsumo, 15);
+    const indiceQualidade = metricas.reduce((s, m) => s + Math.max(0, 100 - m.delta * m.fator) * m.peso, 0) / pesoTotal;
+    if (!Number.isFinite(indiceQualidade)) return null;
 
     const oscilacaoO2 = calcularOscilacaoO2();
-    const combustivelOK = indiceQualidade > 70;
-    const problemaDetectado = indiceQualidade < 50;
-
     let diagnostico = '';
     let nivel = 'ok';
     if (indiceQualidade >= 80) {
-        diagnostico = 'Combustível de boa qualidade detectado.';
+        diagnostico = 'Sem desvio relevante em relação ao abastecimento anterior.';
         nivel = 'ok';
     } else if (indiceQualidade >= 60) {
-        diagnostico = 'Combustível com qualidade intermediária. Considere trocar de posto.';
+        diagnostico = 'Desvio moderado em relação ao abastecimento anterior. Considere trocar de posto se persistir.';
         nivel = 'alerta';
     } else if (indiceQualidade >= 40) {
-        diagnostico = 'Combustível de baixa qualidade! Pode causar desgaste e maior consumo.';
+        diagnostico = 'Desvio grande após o abastecimento. Pode indicar combustível ruim ou outra causa — acompanhe os fuel trims.';
         nivel = 'critico';
     } else {
-        diagnostico = 'Combustível muito ruim! Risco de danos ao motor. Troque imediatamente de posto.';
+        diagnostico = 'Desvio muito grande após o abastecimento. Evite esse posto e, se houver falhas, procure uma oficina.';
         nivel = 'critico';
     }
-
-    if (oscilacaoO2 < 3) {
-        diagnostico += ' Sensor O₂ com oscilação baixa — combustível não está queimando corretamente.';
+    if (oscilacaoO2 !== null && oscilacaoO2 < 3) {
+        diagnostico += ' Sensor O₂ com oscilação baixa no período.';
     }
 
     return {
         indiceQualidade: parseFloat(indiceQualidade.toFixed(1)),
-        scoreSTFT: parseFloat(scoreSTFT.toFixed(1)),
-        scoreLTFT: parseFloat(scoreLTFT.toFixed(1)),
-        scoreO2: parseFloat(scoreO2.toFixed(1)),
-        scoreConsumo: parseFloat(scoreConsumo.toFixed(1)),
+        scoreSTFT: scoreSTFT === null ? null : parseFloat(scoreSTFT.toFixed(1)),
+        scoreLTFT: scoreLTFT === null ? null : parseFloat(scoreLTFT.toFixed(1)),
+        scoreO2: scoreO2 === null ? null : parseFloat(scoreO2.toFixed(1)),
+        scoreConsumo: scoreConsumo === null ? null : parseFloat(scoreConsumo.toFixed(1)),
         oscilacaoO2,
         diagnostico,
         nivel,
-        combustivelOK,
-        problemaDetectado,
-        deltaSTFT: parseFloat(deltaSTFT.toFixed(1)),
-        deltaLTFT: parseFloat(deltaLTFT.toFixed(1))
+        combustivelOK: indiceQualidade > 70,
+        problemaDetectado: indiceQualidade < 50,
+        deltaSTFT: deltaSTFT === null ? null : parseFloat(deltaSTFT.toFixed(1)),
+        deltaLTFT: deltaLTFT === null ? null : parseFloat(deltaLTFT.toFixed(1)),
+        deltaMAP: deltaMAP === null ? null : parseFloat(deltaMAP.toFixed(0))
     };
 }
 
@@ -4619,7 +4823,7 @@ function renderizarQualidadeCombustivel() {
 
     const resultado = analisarQualidadeCombustivel();
     const perfil = calcularPerfilPostos();
-    const postos = Object.values(perfil).sort((a, b) => b.qualidade - a.qualidade);
+    const postos = Object.values(perfil).sort((a, b) => (b.qualidade ?? -1) - (a.qualidade ?? -1));
 
     if (!resultado && postos.length === 0) {
         container.innerHTML = '';
@@ -4651,16 +4855,16 @@ function renderizarQualidadeCombustivel() {
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:6px; margin-bottom:12px;">
                 ${[
-                    { label: 'Fuel Trim', score: resultado.scoreSTFT, delta: resultado.deltaSTFT + '%' },
-                    { label: 'LTFT', score: resultado.scoreLTFT, delta: resultado.deltaLTFT + '%' },
-                    { label: 'Sensor O₂', score: resultado.scoreO2, delta: resultado.oscilacaoO2 + ' osc.' },
+                    { label: 'Fuel Trim', score: resultado.scoreSTFT, delta: resultado.deltaSTFT === null ? '' : resultado.deltaSTFT + '%' },
+                    { label: 'LTFT', score: resultado.scoreLTFT, delta: resultado.deltaLTFT === null ? '' : resultado.deltaLTFT + '%' },
+                    { label: 'Sensor O₂', score: resultado.scoreO2, delta: resultado.oscilacaoO2 === null ? '' : resultado.oscilacaoO2 + ' osc.' },
                     { label: 'Consumo', score: resultado.scoreConsumo, delta: '' }
                 ].map(item => {
-                    const c = item.score >= 80 ? 'var(--success)' : item.score >= 60 ? 'var(--warning)' : 'var(--danger)';
+                    const c = item.score === null ? '#64748b' : item.score >= 80 ? 'var(--success)' : item.score >= 60 ? 'var(--warning)' : 'var(--danger)';
                     return `
                         <div style="background:rgba(255,255,255,0.03); padding:8px; border-radius:6px; text-align:center; border-top:2px solid ${c};">
                             <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">${item.label}</div>
-                            <div style="font-size:1rem; font-weight:800; color:${c};">${item.score.toFixed(0)}</div>
+                            <div style="font-size:1rem; font-weight:800; color:${c};">${item.score === null ? '--' : item.score.toFixed(0)}</div>
                             ${item.delta ? `<div style="font-size:7px; color:#666;">Δ ${item.delta}</div>` : ''}
                         </div>
                     `;
@@ -4672,17 +4876,17 @@ function renderizarQualidadeCombustivel() {
         html += `
             <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; margin-bottom:8px;">Ranking por Posto</div>`;
         postos.forEach(p => {
-            const cor = p.qualidade >= 80 ? 'var(--success)' : p.qualidade >= 60 ? 'var(--warning)' : 'var(--danger)';
+            const cor = p.qualidade === null ? '#64748b' : p.qualidade >= 80 ? 'var(--success)' : p.qualidade >= 60 ? 'var(--warning)' : 'var(--danger)';
             const badge = p.melhorPosto ? '<span style="background:var(--success); color:#000; padding:2px 6px; border-radius:4px; font-size:7px; font-weight:800; margin-left:6px;">MELHOR</span>' : '';
             html += `
                 <div style="padding:10px; margin-bottom:6px; background:rgba(255,255,255,0.03); border-radius:8px; border-left:4px solid ${cor};">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <div>
                             <div style="font-size:11px; font-weight:700; color:#fff;">${escapeHtml(p.nome)}${badge}</div>
-                            <div style="font-size:8px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim}% — O₂ osc: ${p.mediaOscilacaoO2} — MAP: ${p.mediaMAP} kPa</div>
+                            <div style="font-size:8px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim ?? '--'}% — O₂ osc: ${p.mediaOscilacaoO2 ?? '--'} — MAP: ${p.mediaMAP ?? '--'} kPa</div>
                         </div>
                         <div style="text-align:center;">
-                            <div style="font-size:1.1rem; font-weight:900; color:${cor};">${p.qualidade}</div>
+                            <div style="font-size:1.1rem; font-weight:900; color:${cor};">${p.qualidade ?? '--'}</div>
                             <div style="font-size:7px; color:#94a3b8;">QUALIDADE</div>
                         </div>
                     </div>

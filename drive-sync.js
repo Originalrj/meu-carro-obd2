@@ -14,6 +14,19 @@ let gdriveToken = null;
 let gdriveFileId = null;
 let gdriveSyncInterval = null;
 let gdriveConnected = false;
+let gdriveTokenExpiraEm = 0;
+
+function sessaoDriveExpirada() {
+    gdriveToken = null;
+    gdriveConnected = false;
+    gdriveTokenExpiraEm = 0;
+    pararAutoSync();
+    atualizarUIDrive();
+    showToast('Sessão do Google Drive expirou. Toque em Conectar para renovar.', 'warning', 8000);
+}
+function tokenDriveValido() {
+    return !!gdriveToken && Date.now() < gdriveTokenExpiraEm;
+}
 
 // ==========================================
 // INICIALIZAÇÃO
@@ -56,6 +69,7 @@ function conectarGoogleDrive() {
                 return;
             }
             gdriveToken = resp.access_token;
+            gdriveTokenExpiraEm = Date.now() + ((resp.expires_in || 3600) * 1000) - 60000;
             gdriveConnected = true;
             localStorage.setItem('gdrive_connected', 'true');
             showToast('Google Drive conectado!', 'success');
@@ -103,7 +117,7 @@ function mostrarAssistenteConfig() {
 
                 <div style="background:rgba(0,242,255,0.06); border-radius:8px; padding:10px 12px; margin-bottom:8px;">
                     <strong style="color:var(--accent);">Passo 1</strong> — Acesse o Google Cloud<br>
-                    <a href="https://console.cloud.google.com" target="_blank" style="color:#60a5fa;">console.cloud.google.com</a><br>
+                    <a href="https://console.cloud.google.com" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">console.cloud.google.com</a><br>
                     <small style="color:#94a3b8;">Faça login com sua conta Google</small>
                 </div>
 
@@ -115,7 +129,7 @@ function mostrarAssistenteConfig() {
 
                 <div style="background:rgba(0,242,255,0.06); border-radius:8px; padding:10px 12px; margin-bottom:8px;">
                     <strong style="color:var(--accent);">Passo 3</strong> — Ative a Google Drive API<br>
-                    <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" style="color:#60a5fa;">Clique aqui para abrir direto</a><br>
+                    <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">Clique aqui para abrir direto</a><br>
                     <small style="color:#94a3b8;">Clique em "Ativar"</small>
                 </div>
 
@@ -160,7 +174,7 @@ function salvarClientIdEConectar() {
     const input = document.getElementById('gdrive-input-clientid');
     const clientId = input ? input.value.trim() : '';
 
-    if (!clientId || !clientId.includes('.apps.googleusercontent.com')) {
+    if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(clientId)) {
         showToast('Client ID inválido. Cole o ID completo.', 'error');
         return;
     }
@@ -181,12 +195,16 @@ async function buscarArquivoBackup() {
     if (!gdriveToken) return null;
     try {
         const resp = await fetch(
-            `https://www.googleapis.com/drive/v3/files?q=name='${GDRIVE_CONFIG.FILE_NAME}' and trashed=false&fields=files(id,name,modifiedTime,size)`,
+            `https://www.googleapis.com/drive/v3/files?q=name='${GDRIVE_CONFIG.FILE_NAME}' and trashed=false&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,size)`,
             { headers: { 'Authorization': `Bearer ${gdriveToken}` } }
         );
+        if (resp.status === 401) { sessaoDriveExpirada(); throw new Error('Sessão expirada'); }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
-        return data.files && data.files.length > 0 ? data.files[0] : null;
+        const files = data.files || [];
+        if (!files.length) return null;
+        const conhecido = localStorage.getItem('gdrive_file_id');
+        return files.find(f => f.id === conhecido) || files[0];
     } catch (e) {
         console.error('[GDRIVE] Erro ao buscar arquivo:', e);
         return null;
@@ -227,6 +245,7 @@ async function uploadBackup(dados) {
                 `https://www.googleapis.com/upload/drive/v3/files/${gdriveFileId}?uploadType=media`,
                 { method: 'PATCH', headers: { 'Authorization': `Bearer ${gdriveToken}` }, body: blob }
             );
+            if (resp.status === 401) { sessaoDriveExpirada(); return false; }
             if (!resp.ok) throw new Error(`Update: ${resp.status}`);
         } else {
             const folderId = await buscarOuCriarPasta();
@@ -242,6 +261,7 @@ async function uploadBackup(dados) {
                 headers: { 'Authorization': `Bearer ${gdriveToken}` },
                 body: form
             });
+            if (resp.status === 401) { sessaoDriveExpirada(); return false; }
             if (!resp.ok) throw new Error(`Create: ${resp.status}`);
             const result = await resp.json();
             gdriveFileId = result.id;
@@ -262,6 +282,7 @@ async function downloadBackup() {
             `https://www.googleapis.com/drive/v3/files/${gdriveFileId}?alt=media`,
             { headers: { 'Authorization': `Bearer ${gdriveToken}` } }
         );
+        if (resp.status === 401) { sessaoDriveExpirada(); return null; }
         if (!resp.ok) throw new Error(`Download: ${resp.status}`);
         return await resp.json();
     } catch (e) {
@@ -276,6 +297,7 @@ async function downloadBackup() {
 
 async function sincronizarComDrive() {
     if (!gdriveConnected || !gdriveToken) return;
+    if (!tokenDriveValido()) { sessaoDriveExpirada(); return; }
 
     const statusEl = document.getElementById('gdrive-status');
     const btnSync = document.getElementById('btn-gdrive-sync');
@@ -292,8 +314,12 @@ async function sincronizarComDrive() {
 
             const dadosRemotos = await downloadBackup();
             if (dadosRemotos) {
-                const dataLocal = new Date(dadosLocais.exportadoEm || 0);
-                const dataRemota = new Date(dadosRemotos.exportadoEm || 0);
+                // Compara quando os DADOS mudaram, não quando foram coletados
+                // para exportar (coletar é sempre "agora" e vencia sempre).
+                const dataLocal = new Date(dadosLocais.atualizadoEm || dadosLocais.exportadoEm || 0);
+                const dataRemota = new Date(dadosRemotos.atualizadoEm || dadosRemotos.exportadoEm || 0);
+                const ultimaSync = new Date(localStorage.getItem('gdrive_last_sync') || 0);
+                const remotoMudouDesdeSync = arquivo.modifiedTime && new Date(arquivo.modifiedTime) > ultimaSync;
 
                 if (dataRemota > dataLocal) {
                     if (confirm('O Google Drive tem dados mais recentes.\n\n' +
@@ -307,8 +333,13 @@ async function sincronizarComDrive() {
                         if (sincronizado) showToast('Dados locais enviados ao Drive.', 'info');
                     }
                 } else if (dataLocal > dataRemota) {
-                    sincronizado = await uploadBackup(dadosLocais);
-                    if (sincronizado) showToast('Backup enviado ao Drive (mais recente).', 'success');
+                    if (remotoMudouDesdeSync && ultimaSync.getTime() > 0 &&
+                        !confirm('O arquivo do Drive também mudou desde a última sincronização (outro aparelho?).\n\nEnviar os dados locais por cima pode apagar essas alterações. Continuar?')) {
+                        sincronizado = false;
+                    } else {
+                        sincronizado = await uploadBackup(dadosLocais);
+                        if (sincronizado) showToast('Backup enviado ao Drive (mais recente).', 'success');
+                    }
                 } else {
                     sincronizado = true; // já em sincronia (sem alterações)
                 }
@@ -341,54 +372,12 @@ async function sincronizarComDrive() {
 }
 
 async function importarDadosDoDrive(dados) {
-    if (dados.vehicles && Array.isArray(dados.vehicles)) {
-        salvarVeiculos(dados.vehicles);
-        if (typeof dados.activeIdx === 'number') setIdxAtivo(dados.activeIdx);
-    } else if (dados.veiculo) {
-        const v = dados.veiculo;
-        const novoVeiculo = {
-            id: Date.now().toString(36),
-            km: parseInt(v.km) || 0,
-            marca: v.marca || "", modelo: v.modelo || "", ano: v.ano || "",
-            placa: v.placa || "", vin: v.vin || "",
-            tanqueCapacidade: v.tanqueCapacidade || "", mediaDiaria: v.mediaDiaria || "40",
-            motor: v.motor || ""
-        };
-        const vehicles = getVeiculos();
-        const idxAtivo = getIdxAtivo();
-        if (vehicles[idxAtivo]) {
-            vehicles[idxAtivo] = { ...vehicles[idxAtivo], ...novoVeiculo, id: vehicles[idxAtivo].id };
-        } else {
-            vehicles.push(novoVeiculo);
-            setIdxAtivo(vehicles.length - 1);
-        }
-        salvarVeiculos(vehicles);
+    const norm = (typeof normalizarBackup === 'function') ? normalizarBackup(dados) : null;
+    if (!norm) {
+        showToast('Backup do Drive em formato inválido — nada foi importado.', 'error');
+        return;
     }
-
-    if (dados.dadosPorVeiculo && dados.vehicles && Array.isArray(dados.vehicles)) {
-        dados.vehicles.forEach(v => {
-            if (!v || !v.id || !dados.dadosPorVeiculo[v.id]) return;
-            const d = dados.dadosPorVeiculo[v.id];
-            const pref = "car_v" + v.id + "_";
-            if (d.registrosManutencao) localStorage.setItem(pref + "maint_records", JSON.stringify(d.registrosManutencao));
-            if (d.abastecimentos) localStorage.setItem(pref + "abastecimentos", JSON.stringify(d.abastecimentos));
-            if (d.listaNecessidades) localStorage.setItem(pref + "lista_necessidades", JSON.stringify(d.listaNecessidades));
-        });
-    }
-
-    if (Array.isArray(dados.registrosManutencao)) { registrosManutencao = dados.registrosManutencao; salvarRegistrosManutencao(); }
-    if (Array.isArray(dados.planoAquisicao) || Array.isArray(dados.checklistPecas)) {
-        listaNecessidades = Array.isArray(dados.planoAquisicao) ? dados.planoAquisicao
-            : Array.isArray(dados.checklistPecas) ? dados.checklistPecas : [];
-        localStorage.setItem((typeof chaveV === 'function' ? chaveV("lista_necessidades") : "car_lista_necessidades"), JSON.stringify(listaNecessidades));
-    }
-    if (Array.isArray(dados.abastecimentos)) { abastecimentos = dados.abastecimentos; salvarAbastecimentos(); }
-
-    sincronizarLegado();
-    renderizarDadosGlobais();
-    renderizarSaudeVeiculo();
-    renderizarHistoricoManutencao();
-    renderizarPlanoNecessidades();
+    aplicarBackupNormalizado(norm);
 }
 
 // ==========================================

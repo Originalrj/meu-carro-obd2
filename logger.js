@@ -25,7 +25,8 @@ const AGXLogger = {
     _loadEntries() {
         if (this._entries) return this._entries;
         try {
-            this._entries = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || '[]');
+            const dados = JSON.parse(localStorage.getItem(this.STORAGE_KEY) || '[]');
+            this._entries = Array.isArray(dados) ? dados : [];
         } catch (e) {
             this._entries = [];
         }
@@ -46,8 +47,11 @@ const AGXLogger = {
         try {
             localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this._entries));
         } catch (e) {
-            this._entries.splice(0, 200);
-            try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this._entries)); } catch (e2) {}
+            // Cota cheia: corta metade de cada vez ate caber (ou esvaziar).
+            while (this._entries.length > 0) {
+                this._entries.splice(0, Math.ceil(this._entries.length / 2));
+                try { localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this._entries)); break; } catch (e2) {}
+            }
         }
     },
 
@@ -78,12 +82,13 @@ const AGXLogger = {
             entries.splice(0, entries.length - this.MAX_ENTRIES);
         }
 
-        entries.push({
-            t: Date.now(),
-            type: type,
-            msg: msg,
-            data: data || null
-        });
+        let msgSegura = String(msg == null ? '' : msg).slice(0, 500);
+        let dataSegura = data || null;
+        try {
+            const serializado = JSON.stringify(dataSegura);
+            if (serializado && serializado.length > 2000) dataSegura = { truncado: true };
+        } catch (e) { dataSegura = null; }
+        entries.push({ t: Date.now(), type: type, msg: msgSegura, data: dataSegura });
 
         this._dirty = true;
         this._scheduleFlush();
@@ -102,7 +107,7 @@ const AGXLogger = {
         this._dirty = false;
         if (this._flushTimer) { clearTimeout(this._flushTimer); this._flushTimer = null; }
         localStorage.removeItem(this.STORAGE_KEY);
-        this.log('LOG_CLEARED', 'Logs limpos pelo usuário');
+        // Nao grava entrada nova apos limpar: limpar significa limpar.
     },
 
     exportJSON() {

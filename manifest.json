@@ -8,11 +8,17 @@
     "start_url": "./index.html",
     "scope": "./",
     "display": "standalone",
-    "display_override": ["standalone", "minimal-ui"],
-    "background_color": "#0f172a",
+    "display_override": [
+        "standalone",
+        "minimal-ui"
+    ],
+    "background_color": "#050810",
     "theme_color": "#00f2ff",
     "orientation": "any",
-    "categories": ["auto", "productivity", "utilities"],
+    "categories": [
+        "utilities",
+        "productivity"
+    ],
     "icons": [
         {
             "src": "icons/icon-192.png",

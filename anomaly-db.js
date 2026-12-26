@@ -19,7 +19,7 @@ const AnomalyDB = {
                     const store = db.createObjectStore(this.STORE, { keyPath: 'id', autoIncrement: true });
                     store.createIndex('timestamp', 't', { unique: false });
                     store.createIndex('sensor', 'sensor', { unique: false });
-                    store.createIndex('severity', 'severity', { unique: false });
+                    store.createIndex('severidade', 'severidade', { unique: false });
                 }
             };
             req.onsuccess = () => { this._db = req.result; resolve(this._db); };
@@ -116,7 +116,7 @@ const AnomalyDB = {
                 tx.oncomplete = resolve;
                 tx.onerror = () => reject(tx.error);
             });
-            estadoAnomalias = {};
+            Object.keys(estadoAnomalias).forEach(k => delete estadoAnomalias[k]);
         } catch (e) {
             console.warn('[AnomalyDB] Falha ao limpar:', e);
         }
@@ -203,9 +203,11 @@ function detectarAnomalias() {
                        (anterior.sev === 'alerta' && sev === 'critico');
         const recuperou = (anterior.sev === 'critico' && sev === 'normal');
 
-        if ((piorou || recuperou) && (agora - anterior.t > ANOMALIA_DEBOUNCE_MS || piorou)) {
+        if ((piorou || recuperou) && agora - anterior.t > ANOMALIA_DEBOUNCE_MS) {
+            const _vAnom = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
             AnomalyDB.add({
                 t: agora,
+                veiculoId: _vAnom ? _vAnom.id : null,
                 sensor: def.id,
                 label: def.label,
                 unit: def.unit,
@@ -238,8 +240,13 @@ async function renderizarHistoricoAnomalias(force) {
     if (!force && agora - _ultimaRenderAnomalias < 3000) return;
     _ultimaRenderAnomalias = agora;
 
-    const total = await AnomalyDB.count();
-    const recentes = await AnomalyDB.getAll(50);
+    const _vAtual = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    const _vid = _vAtual ? _vAtual.id : null;
+    const todas = await AnomalyDB.getAll(500);
+    // Registros antigos sem veiculoId sao mostrados (legado); novos sao do veiculo ativo.
+    const doVeiculo = todas.filter(a => !a.veiculoId || a.veiculoId === _vid);
+    const total = doVeiculo.length;
+    const recentes = doVeiculo.slice(0, 50);
     try { window.__copilotoAnomalias = recentes.slice(0, 20).map(x => ({ t: x.t, sensor: x.sensor, label: x.label, valor: x.valor, unit: x.unit, severidade: x.severidade, tipo: x.tipo })); } catch(e) {}
 
     let html = `
@@ -255,9 +262,9 @@ async function renderizarHistoricoAnomalias(force) {
         html += `<p style="font-size:11px; color:#94a3b8; margin:8px 0;">Nenhuma anomalia registrada até agora. Leituras fora do normal aparecerão aqui automaticamente.</p>`;
     } else {
         // Resumo por severidade
-        const criticos = recentes.filter(a => a.severidade === 'critico').length;
-        const alertas = recentes.filter(a => a.severidade === 'alerta').length;
-        const recuperacoes = recentes.filter(a => a.tipo === 'recuperacao').length;
+        const criticos = doVeiculo.filter(a => a.severidade === 'critico').length;
+        const alertas = doVeiculo.filter(a => a.severidade === 'alerta').length;
+        const recuperacoes = doVeiculo.filter(a => a.tipo === 'recuperacao').length;
         html += `
             <div style="display:flex; gap:6px; margin-bottom:10px;">
                 <span style="flex:1; text-align:center; padding:6px; background:rgba(255,0,85,0.1); border-radius:6px; font-size:10px;"><strong style="color:#ff0055">${criticos}</strong><br><span style="color:#94a3b8">críticos</span></span>
@@ -274,10 +281,10 @@ async function renderizarHistoricoAnomalias(force) {
                 <div style="display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
                     <i class="fas ${icone}" style="color:${cor}; width:14px;"></i>
                     <div style="flex:1;">
-                        <div style="font-size:11px; font-weight:700; color:#fff;">${a.label}: ${a.valor}${a.unit ? ' ' + a.unit : ''}</div>
+                        <div style="font-size:11px; font-weight:700; color:#fff;">${escapeHtml(a.label)}: ${escapeHtml(a.valor)}${a.unit ? ' ' + escapeHtml(a.unit) : ''}</div>
                         <div style="font-size:9px; color:#666;">${hora} · ${(a.velocidade === null || a.velocidade === undefined) ? 'N/D' : Math.round(a.velocidade) + ' km/h'} · ${(a.rpm === null || a.rpm === undefined) ? 'N/D' : Math.round(a.rpm) + ' RPM'}</div>
                     </div>
-                    <span style="font-size:8px; font-weight:800; color:${cor}; text-transform:uppercase;">${a.tipo === 'recuperacao' ? 'OK' : a.severidade}</span>
+                    <span style="font-size:8px; font-weight:800; color:${cor}; text-transform:uppercase;">${a.tipo === 'recuperacao' ? 'OK' : escapeHtml(a.severidade)}</span>
                 </div>`;
         }).join('');
         html += `</div>`;

@@ -16,8 +16,37 @@ let editandoVeiculoId = null;
 // apague a escolha manual dele.
 let _combustivelManual = false;
 
-function cacheGet(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
-function cacheSet(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} }
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // FIPE/modelos: 30 dias
+function cacheGet(key, ttlMs) {
+    try {
+        const raw = JSON.parse(localStorage.getItem(key));
+        if (raw && typeof raw === 'object' && 't' in raw && 'v' in raw) {
+            if (Date.now() - raw.t > (ttlMs || CACHE_TTL_MS)) { localStorage.removeItem(key); return null; }
+            return raw.v;
+        }
+        // Formato antigo sem carimbo de data: trata como expirado para nao
+        // servir preco FIPE congelado para sempre.
+        if (raw !== null) localStorage.removeItem(key);
+        return null;
+    } catch { return null; }
+}
+function cacheSet(key, val) { try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), v: val })); } catch {} }
+async function fetchComTimeout(url, opcoes, timeoutMs) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs || 15000);
+    try {
+        return await fetch(url, Object.assign({}, opcoes || {}, { signal: ctrl.signal }));
+    } finally { clearTimeout(timer); }
+}
+function parseMoedaBR(texto) {
+    if (typeof texto === 'number') return Number.isFinite(texto) ? texto : NaN;
+    const s = String(texto || '').trim().replace(/[^0-9.,-]/g, '');
+    if (!s) return NaN;
+    // pt-BR: 1.234,56 -> 1234.56 ; 1234.56 (sem virgula) continua 1234.56
+    const normalizado = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
+    const n = parseFloat(normalizado);
+    return Number.isFinite(n) ? n : NaN;
+}
 
 const TANQUE_POR_MODELO = {
     'gol': 55, 'voyage': 55, 'polo': 52, 'virtus': 52, 't-cross': 52, 'nivus': 52,
@@ -53,7 +82,7 @@ async function loadVeiculosDB() {
     if (_veiculosDB || _veiculosDBLoading) return _veiculosDB;
     _veiculosDBLoading = true;
     try {
-        const resp = await fetch('veiculos_db.json');
+        const resp = await fetchComTimeout('veiculos_db.json', null, 10000);
         if (!resp.ok) return null;
         _veiculosDB = await resp.json();
     } catch { _veiculosDB = null; }
@@ -133,7 +162,7 @@ function renderizarSpecs(specs, container) {
     let html = `<div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:6px;"><i class="fas fa-cogs"></i> Ficha Técnica</div>`;
     html += `<div class="specs-grid">`;
     for (const r of rows) {
-        html += `<div class="spec-item"><span class="spec-label">${r.label}</span><span class="spec-value">${r.value}</span></div>`;
+        html += `<div class="spec-item"><span class="spec-label">${escapeHtml(r.label)}</span><span class="spec-value">${escapeHtml(r.value)}</span></div>`;
     }
     html += `</div>`;
     container.innerHTML = html;
@@ -206,9 +235,7 @@ function excluirVeiculoRecente(idx) {
         localStorage.removeItem("car_vehicles");
         invalidarCacheVeiculos();
         localStorage.removeItem("car_active_idx");
-        localStorage.removeItem("car_maint_records");
-        localStorage.removeItem("car_lista_necessidades");
-        localStorage.removeItem("car_abastecimentos");
+        limparEspelhoLegadoVeiculo();
         registrosManutencao = [];
         listaNecessidades = [];
         if (typeof abastecimentos !== 'undefined') abastecimentos = [];
@@ -265,19 +292,33 @@ function preenchimentoInteligente() {
 var _veiculosCache = null;
 function invalidarCacheVeiculos() { _veiculosCache = null; }
 
+const CHAVES_LEGADO_VEICULO = ["car_km","car_marca_nome","car_modelo_nome","car_ano","car_ano_codigo","car_placa","car_vin","car_tanque_capacidade","car_media_diaria","car_motor","car_combustivel","car_maint_records","car_lista_necessidades","car_abastecimentos","car_diag_comparativo","car_sensor_profile"];
+function limparEspelhoLegadoVeiculo() {
+    CHAVES_LEGADO_VEICULO.forEach(k => localStorage.removeItem(k));
+    // Impede que resíduo legado recrie um veículo excluído na próxima abertura.
+    localStorage.setItem("car_migracao_legado_concluida", "1");
+}
+
 function migrarDadosLegadoSeNecessario() {
     try {
         const raw = localStorage.getItem("car_vehicles");
         const vehicles = JSON.parse(raw || "null");
         if (vehicles && Array.isArray(vehicles) && vehicles.length > 0) {
+                localStorage.setItem("car_migracao_legado_concluida", "1");
                 return;
         }
     } catch (e) {
         localStorage.removeItem("car_vehicles");
     }
 
+    if (localStorage.getItem("car_migracao_legado_concluida") === "1") {
+        localStorage.setItem("car_vehicles", JSON.stringify([]));
+        localStorage.setItem("car_active_idx", "0");
+        return;
+    }
     const km = localStorage.getItem("car_km");
     if (!km || parseInt(km) <= 0) {
+        localStorage.setItem("car_migracao_legado_concluida", "1");
         localStorage.setItem("car_vehicles", JSON.stringify([]));
         localStorage.setItem("car_active_idx", "0");
         return;
@@ -300,18 +341,25 @@ function migrarDadosLegadoSeNecessario() {
 
     localStorage.setItem("car_vehicles", JSON.stringify([novoVeiculo]));
     localStorage.setItem("car_active_idx", "0");
+    localStorage.setItem("car_migracao_legado_concluida", "1");
 }
 
 function getVeiculos() {
     if (_veiculosCache) return _veiculosCache;
     migrarDadosLegadoSeNecessario();
     let arr = JSON.parse(localStorage.getItem("car_vehicles") || "[]");
+    if (!Array.isArray(arr)) arr = [];
+    arr = arr.filter(v => v && typeof v === 'object' && !Array.isArray(v));
     let mudou = false;
+    const idsVistos = new Set();
     arr.forEach((v, i) => {
-        if (!v.id) {
+        if (!v.id || idsVistos.has(String(v.id))) {
             v.id = (i + 1) + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
             mudou = true;
         }
+        idsVistos.add(String(v.id));
+        // Ano salvo antigo vinha como "2020 (3 ver.)"
+        if (typeof v.ano === 'string' && /^\d{4}\b/.test(v.ano) && v.ano.length > 4) { v.ano = v.ano.slice(0, 4); mudou = true; }
     });
     if (mudou) localStorage.setItem("car_vehicles", JSON.stringify(arr));
     migrarChavesIsolamento();
@@ -320,7 +368,12 @@ function getVeiculos() {
 }
 
 function getIdxAtivo() {
-    return parseInt(localStorage.getItem("car_active_idx") || "0") || 0;
+    const idx = parseInt(localStorage.getItem("car_active_idx") || "0") || 0;
+    try {
+        const arr = JSON.parse(localStorage.getItem("car_vehicles") || "[]");
+        if (Array.isArray(arr) && arr.length > 0) return Math.min(Math.max(idx, 0), arr.length - 1);
+    } catch (e) {}
+    return 0;
 }
 
 function getVeiculoAtivo() {
@@ -329,15 +382,28 @@ function getVeiculoAtivo() {
     return v[idx] || null;
 }
 
+function marcarDadosAtualizados() {
+    try { localStorage.setItem("car_dados_atualizados_em", new Date().toISOString()); } catch (e) {}
+}
 function salvarVeiculos(arr) {
     localStorage.setItem("car_vehicles", JSON.stringify(arr));
     _veiculosCache = arr;
+    marcarDadosAtualizados();
 }
 
 function setIdxAtivo(idx) {
     const prev = localStorage.getItem("car_active_idx");
+    if (prev !== String(idx)) {
+        // Salva o perfil de sensores do veículo ANTERIOR antes de trocar o
+        // índice, senão ele é gravado por cima do perfil do veículo novo.
+        try {
+            const anterior = getVeiculoAtivo();
+            if (anterior && anterior.id && typeof salvarPerfilSensoresVeiculo === 'function') {
+                salvarPerfilSensoresVeiculo(anterior.id);
+            }
+        } catch (e) { console.warn('sensor profile save', e); }
+    }
     localStorage.setItem("car_active_idx", String(idx));
-    localStorage.setItem("car_ultima_data", new Date().toISOString());
     if (prev !== String(idx) && typeof resetarPerfilSensoresParaVeiculoAtivo === 'function') {
         try { resetarPerfilSensoresParaVeiculoAtivo(); } catch (e) { console.warn('sensor profile reset', e); }
     }
@@ -539,9 +605,7 @@ function excluirVeiculoAtivo() {
         localStorage.removeItem("car_vehicles");
         invalidarCacheVeiculos();
         localStorage.removeItem("car_active_idx");
-        localStorage.removeItem("car_maint_records");
-        localStorage.removeItem("car_lista_necessidades");
-        localStorage.removeItem("car_abastecimentos");
+        limparEspelhoLegadoVeiculo();
         registrosManutencao = [];
         listaNecessidades = [];
         if (typeof abastecimentos !== 'undefined') abastecimentos = [];
@@ -580,8 +644,8 @@ function popularSelectorVeiculos() {
 
 function sincronizarLegado() {
     const v = getVeiculoAtivo();
-    if (!v) return;
-    if (v.km) localStorage.setItem("car_km", v.km);
+    if (!v) { limparEspelhoLegadoVeiculo(); return; }
+    localStorage.setItem("car_km", String(parseInt(v.km) || 0));
     localStorage.setItem("car_marca_nome", v.marca || "");
     localStorage.setItem("car_modelo_nome", v.modelo || "");
     localStorage.setItem("car_ano", v.ano || "");
@@ -590,7 +654,8 @@ function sincronizarLegado() {
     localStorage.setItem("car_vin", v.vin || "");
     localStorage.setItem("car_tanque_capacidade", v.tanqueCapacidade || "");
     localStorage.setItem("car_media_diaria", v.mediaDiaria || "40");
-    localStorage.setItem("car_ultima_data", new Date().toISOString());
+    // car_ultima_data é a data da última confirmação de KM (estimativa);
+    // não pode ser atualizada a cada sincronização/renderização.
     localStorage.setItem("car_motor", v.motor || "");
     localStorage.setItem("car_combustivel", v.combustivel || "");
 }
@@ -618,6 +683,13 @@ const CATALOGO_MANUTENCAO = [
     { id: 'bateria', nome: 'Bateria', categoria: 'Elétrica', intervaloKm: null, intervaloMeses: 48, criticidade: 'Alta' }
 ];
 
+function registroDoCatalogo(r, catalogo) {
+    if (!r || !catalogo) return false;
+    if (r.catalogoId) return r.catalogoId === catalogo.id;
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    return norm(r.item) === norm(catalogo.nome);
+}
+
 // Registros reais de manutenção do usuário — vazio até ele cadastrar algo.
 // Persistido no localStorage, como o resto dos dados do veículo.
 let registrosManutencao = [];
@@ -634,22 +706,27 @@ function carregarRegistrosManutencao() {
 
 function salvarRegistrosManutencao() {
     localStorage.setItem(chaveV("maint_records"), JSON.stringify(registrosManutencao));
+    marcarDadosAtualizados();
 }
 
 function formatarDataBR(isoDate) {
     if (!isoDate) return '--';
-    const [ano, mes, dia] = isoDate.split('-');
-    return `${dia}/${mes}/${ano}`;
+    const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '--';
+    return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
 function validarPlaca(placa) {
     if (!placa) return true;
-    return /^[A-Z0-9]{7}$/.test(placa.toUpperCase());
+    const p = String(placa).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    // Padrao antigo ABC1234 ou Mercosul ABC1D23
+    return /^[A-Z]{3}[0-9]{4}$/.test(p) || /^[A-Z]{3}[0-9][A-Z][0-9]{2}$/.test(p);
 }
 
 function validarVIN(vin) {
     if (!vin) return true;
-    return /^[A-Z0-9]{17}$/.test(vin.toUpperCase());
+    // VIN nao usa I, O nem Q
+    return /^[A-HJ-NPR-Z0-9]{17}$/.test(String(vin).toUpperCase());
 }
 
 // ==========================================
@@ -732,7 +809,6 @@ function aplicarDecodificacaoVIN() {
     const dados = decodificarVIN(vin);
     if (!dados) return;
 
-    console.log("[VIN-DEBUG] Decodificado:", dados);
 
     if (dados.fabricante) {
         const inpMarca = document.getElementById("inp-prof-marca");
@@ -811,6 +887,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         verificarOnboardingESincronizacao();
         if (typeof atualizarLogCount === 'function') atualizarLogCount();
     } catch(e) {
+        console.error('Erro na inicialização:', e);
+        if (typeof AGXLogger !== 'undefined') AGXLogger.error('init', e.message, { stack: e.stack });
+        if (typeof showToast === 'function') showToast('Algo falhou ao iniciar. Se persistir, exporte o log no Perfil.', 'warning', 8000);
     }
 });
 
@@ -877,10 +956,13 @@ function resolverMarca(texto) {
     const alias = MARCAS_ALIASES[t];
     if (alias) found = MARCAS_FIPE.find(m => m.nome === alias);
     if (found) return found;
-    found = MARCAS_FIPE.find(m => m.nome.toLowerCase().startsWith(t));
-    if (found) return found;
-    found = MARCAS_FIPE.find(m => m.nome.toLowerCase().includes(t));
-    return found || null;
+    // Prefixo só resolve se for único e tiver pelo menos 3 letras;
+    // substring genérica casava marca errada em silêncio.
+    if (t.length >= 3) {
+        const prefixos = MARCAS_FIPE.filter(m => m.nome.toLowerCase().startsWith(t));
+        if (prefixos.length === 1) return prefixos[0];
+    }
+    return null;
 }
 
 async function initStaticSelects() {
@@ -995,7 +1077,7 @@ async function executarMarcaChange(prefix) {
     let anos = cacheGet(`fipe_v2_years_${brand.codigo}`);
     if (!anos) {
         try {
-            const resp = await fetch(`${API_FIPE_V2}/${brand.codigo}/years`);
+            const resp = await fetchComTimeout(`${API_FIPE_V2}/${brand.codigo}/years`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             anos = await resp.json();
             cacheSet(`fipe_v2_years_${brand.codigo}`, anos);
@@ -1018,7 +1100,10 @@ async function executarMarcaChange(prefix) {
     anosPorModeloCache[`${prefix}_years`] = anosUnicos;
     anoSelect.innerHTML = '<option value="">Ano...</option>';
     anosOrdenados.forEach(ano => {
-        anoSelect.innerHTML += `<option value="${ano}">${ano} (${anosUnicos[ano].length} ver.)</option>`;
+        const opt = document.createElement('option');
+        opt.value = ano;
+        opt.textContent = `${ano} (${anosUnicos[ano].length} ver.)`;
+        anoSelect.appendChild(opt);
     });
 }
 
@@ -1042,14 +1127,14 @@ async function onAnoChange(prefix) {
             const allModels = {};
             for (const yearId of yearCodes) {
                 try {
-                    const resp = await fetch(`${API_FIPE_V2}/${brand.codigo}/years/${yearId}/models`);
+                    const resp = await fetchComTimeout(`${API_FIPE_V2}/${brand.codigo}/years/${yearId}/models`);
                     if (!resp.ok) continue;
                     const batch = await resp.json();
                     batch.forEach(m => { allModels[m.code] = m; });
                 } catch {}
             }
             modelos = Object.values(allModels);
-            cacheSet(cacheKey, modelos);
+            if (modelos.length > 0) cacheSet(cacheKey, modelos);
         } catch (e) {
             console.error("Erro ao carregar modelos:", e);
             modSelect.innerHTML = '<option value="">Erro ao carregar</option>';
@@ -1059,7 +1144,10 @@ async function onAnoChange(prefix) {
 
     modSelect.innerHTML = '<option value="">Modelo...</option>';
     modelos.forEach(mod => {
-        modSelect.innerHTML += `<option value="${mod.code}">${mod.name}</option>`;
+        const opt = document.createElement('option');
+        opt.value = mod.code;
+        opt.textContent = mod.name;
+        modSelect.appendChild(opt);
     });
 }
 
@@ -1087,7 +1175,7 @@ async function onModeloChange() {
         dados = cacheGet(cacheKey);
         if (dados) break;
         try {
-            const resp = await fetch(`${API_FIPE_V1}/marcas/${brand.codigo}/modelos/${modeloCode}/anos/${anoCode}`);
+            const resp = await fetchComTimeout(`${API_FIPE_V1}/${brand.codigo}/modelos/${modeloCode}/anos/${anoCode}`);
             if (!resp.ok) continue;
             dados = await resp.json();
             cacheSet(cacheKey, dados);
@@ -1116,7 +1204,7 @@ async function onModeloChange() {
     const tanqueInput = document.getElementById('inp-prof-tanque');
     if (tanqueInput && !tanqueInput.value) {
         const nomeLower = modeloNome.toLowerCase();
-        for (const [key, litros] of Object.entries(TANQUE_POR_MODELO)) {
+        for (const [key, litros] of Object.entries(TANQUE_POR_MODELO).sort((a, b) => b[0].length - a[0].length)) {
             if (nomeLower.includes(key)) {
                 tanqueInput.value = litros;
                 tanqueInput.placeholder = `${litros}L (auto)`;
@@ -1181,7 +1269,7 @@ function concluirOnboarding() {
         km: parseInt(kmInput) || 0,
         marca: mSel || "",
         modelo: modSelect.selectedIndex > 0 ? modSelect.options[modSelect.selectedIndex].text : "",
-        ano: anoSelect.selectedIndex > 0 ? anoSelect.options[anoSelect.selectedIndex].text : "",
+        ano: anoSelect.value || "",
         anoCodigo: anoSelect.value || "",
         placa: placaInput.toUpperCase(),
         vin: vinInput.toUpperCase(),
@@ -1238,6 +1326,7 @@ function confirmarEstimativa() {
         }
         renderizarDadosGlobais();
     }
+    localStorage.setItem("car_ultima_data", new Date().toISOString());
     document.getElementById("modal-estimativa").classList.add("hidden");
 }
 
@@ -1327,7 +1416,7 @@ async function preencherPerfil(marca, modelo, ano) {
     let anos = cacheGet(`fipe_v2_years_${brand.codigo}`);
     if (!anos) {
         try {
-            const resp = await fetch(`${API_FIPE_V2}/${brand.codigo}/years`);
+            const resp = await fetchComTimeout(`${API_FIPE_V2}/${brand.codigo}/years`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             anos = await resp.json();
             cacheSet(`fipe_v2_years_${brand.codigo}`, anos);
@@ -1345,9 +1434,14 @@ async function preencherPerfil(marca, modelo, ano) {
     const anosOrdenados = Object.keys(anosUnicos).sort((a, b) => b - a);
     anoSelect.innerHTML = '<option value="">Ano...</option>';
     anosOrdenados.forEach(a => {
-        anoSelect.innerHTML += `<option value="${a}" ${a === ano ? 'selected' : ''}>${a} (${anosUnicos[a].length} ver.)</option>`;
+        const opt = document.createElement('option');
+        opt.value = a;
+        opt.textContent = `${a} (${anosUnicos[a].length} ver.)`;
+        if (a === String(ano).slice(0, 4)) opt.selected = true;
+        anoSelect.appendChild(opt);
     });
 
+    ano = String(ano || '').slice(0, 4);
     if (ano && anosUnicos[ano]) {
         anoSelect.value = ano;
         await onAnoChange('inp-prof');
@@ -1414,7 +1508,7 @@ function renderizarSaudeVeiculo() {
 
     CATALOGO_MANUTENCAO.forEach(catalogo => {
         // Acha o registro mais recente do usuário para esse item
-        const registrosDoItem = registrosManutencao.filter(r => r.item === catalogo.nome);
+        const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
         const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
 
         const card = document.createElement('div');
@@ -1427,9 +1521,9 @@ function renderizarSaudeVeiculo() {
             card.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                     <strong style="font-size:13px; color:#fff;">${escapeHtml(catalogo.nome)}</strong>
-                    <span style="color:var(--accent); font-weight:700; font-size:10px; text-transform:uppercase;">Original de fábrica</span>
+                    <span style="color:#94a3b8; font-weight:700; font-size:10px; text-transform:uppercase;">Sem histórico</span>
                 </div>
-                <div style="font-size:9px; color:#64748b;">Nenhum serviço registrado. Clique para registrar troca.</div>
+                <div style="font-size:9px; color:#64748b;">Nenhum serviço registrado — não dá para saber o estado. Clique para registrar a última troca.</div>
             `;
             container.appendChild(card);
             return;
@@ -1484,12 +1578,14 @@ function renderizarSaudeVeiculo() {
 
 // Navegação entre Telas
 function nav(screenId, element) {
+    const tela = document.getElementById('scr-' + screenId);
+    if (!tela) return;
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Navegou para aba', { screen: screenId });
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.dock-item').forEach(d => d.classList.remove('active'));
-    
-    document.getElementById('scr-' + screenId).classList.add('active');
-    element.classList.add('active');
+    document.querySelectorAll('.dock-item').forEach(d => { d.classList.remove('active'); d.removeAttribute('aria-current'); });
+    tela.classList.add('active');
+    const alvo = element || document.querySelector(`.dock-item[data-screen="${screenId}"]`);
+    if (alvo) { alvo.classList.add('active'); alvo.setAttribute('aria-current', 'page'); }
 
     // Atualiza contagem/duração do log ao abrir o Perfil
     if (screenId === 'profile' && typeof atualizarLogCount === 'function') atualizarLogCount();
@@ -1654,8 +1750,8 @@ function renderizarAbastecimentos() {
 
     const tanqueCap = getTanqueCapacidade();
     const kmAtual = getKmAtual();
-    const nivelAtual = (typeof leiturasOBD !== 'undefined' && leiturasOBD.nivelCombustivel) || 50;
-    const litrosRestante = ((nivelAtual / 100) * tanqueCap).toFixed(1);
+    const nivelAtual = (typeof getSensorValue === 'function' && !modoSimulacao) ? getSensorValue('nivelCombustivel') : null;
+    const litrosRestante = nivelAtual === null ? '--' : ((nivelAtual / 100) * tanqueCap).toFixed(1);
     const totalGasto = abastecimentos.reduce((sum, a) => sum + (a.custoTotal || 0), 0);
     const kmLitro = calcularKmPorLitro();
     const perfil = calcularPerfilPostos();
@@ -1670,15 +1766,16 @@ function renderizarAbastecimentos() {
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:8px; margin-bottom:15px;">
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--warning);">
                 <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">No Tanque</span>
-                <div style="font-size:1.1rem; font-weight:800; color:var(--warning);">${litrosRestante}L</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--warning);">${litrosRestante === '--' ? '--' : litrosRestante + 'L'}</div>
                 <div style="font-size:8px; color:#94a3b8;">${tanqueCap}L total</div>
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--success);">
                 <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Nível</span>
-                <div style="font-size:1.1rem; font-weight:800; color:var(--success);">${nivelAtual.toFixed(0)}%</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--success);">${nivelAtual === null ? '--' : nivelAtual.toFixed(0) + '%'}</div>
                 <div style="width:100%; background:rgba(255,255,255,0.05); height:6px; border-radius:3px; margin-top:4px;">
-                    <div style="width:${nivelAtual}%; background:${nivelAtual < 20 ? 'var(--danger)' : nivelAtual < 40 ? 'var(--warning)' : 'var(--success)'}; height:100%; border-radius:3px;"></div>
+                    <div style="width:${nivelAtual === null ? 0 : nivelAtual}%; background:${nivelAtual !== null && nivelAtual < 20 ? 'var(--danger)' : nivelAtual !== null && nivelAtual < 40 ? 'var(--warning)' : 'var(--success)'}; height:100%; border-radius:3px;"></div>
                 </div>
+                ${nivelAtual === null ? '<div style="font-size:8px; color:#94a3b8;">sem leitura do sensor</div>' : ''}
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--accent);">
                 <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Média Geral</span>
@@ -1701,12 +1798,14 @@ function renderizarAbastecimentos() {
                     const idx = abastecimentos.indexOf(a);
                     const data = new Date(a.data);
                     const dataFmt = data.toLocaleDateString('pt-BR');
-                    const kmLitroAbast = a.litros > 0 && idx < ordenado.length - 1 ? ((a.km - ordenado[idx + 1]?.km) / a.litros).toFixed(1) : null;
+                    const anterior = ordenado[i + 1];
+                    const distAbast = (anterior && Number.isFinite(Number(a.km)) && Number.isFinite(Number(anterior.km))) ? Number(a.km) - Number(anterior.km) : null;
+                    const kmLitroAbast = (Number(a.litros) > 0 && distAbast !== null && distAbast > 0) ? (distAbast / Number(a.litros)).toFixed(1) : null;
                     return `
                         <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; margin-bottom:6px; background:rgba(255,255,255,0.03); border-radius:8px; border-left:3px solid var(--accent);">
                             <div>
-                                <div style="font-size:11px; font-weight:700; color:#fff;">${dataFmt} — ${a.litros || '?'}L${a.precoLitro ? ' — R$ ' + a.precoLitro.toFixed(2) + '/L' : ''}${a.custoTotal ? ' (R$ ' + a.custoTotal.toFixed(2) + ')' : ''}</div>
-                                <div style="font-size:9px; color:#94a3b8;">${a.km?.toLocaleString()} KM${a.posto ? ' — ' + escapeHtml(a.posto) : ''}</div>
+                                <div style="font-size:11px; font-weight:700; color:#fff;">${dataFmt} — ${Number.isFinite(Number(a.litros)) ? Number(a.litros) : '?'}L${Number(a.precoLitro) > 0 ? ' — R$ ' + Number(a.precoLitro).toFixed(2).replace('.', ',') + '/L' : ''}${Number(a.custoTotal) > 0 ? ' (R$ ' + Number(a.custoTotal).toFixed(2).replace('.', ',') + ')' : ''}</div>
+                                <div style="font-size:9px; color:#94a3b8;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} KM${a.posto ? ' — ' + escapeHtml(a.posto) : ''}</div>
                                 ${kmLitroAbast ? `<div style="font-size:9px; color:var(--success);">${kmLitroAbast} km/L</div>` : ''}
                             </div>
                             <div style="display:flex; gap:6px;">
@@ -1782,7 +1881,7 @@ function renderizarAlertasManutencao() {
     const alertas = [];
 
     CATALOGO_MANUTENCAO.forEach(catalogo => {
-        const registrosDoItem = registrosManutencao.filter(r => r.item === catalogo.nome);
+        const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
         const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
 
         if (!ultimoRegistro) return;
@@ -1847,16 +1946,24 @@ function saveMaintRecord() {
     const oficina = document.getElementById('maint-oficina').value.trim();
     const data = document.getElementById('maint-data').value;
     const km = parseInt(document.getElementById('maint-km').value);
-    const custoPeca = parseFloat(document.getElementById('maint-custo-peca').value) || 0;
-    const custoMao = parseFloat(document.getElementById('maint-custo-mao').value) || 0;
+    const custoPeca = parseMoedaBR(document.getElementById('maint-custo-peca').value) || 0;
+    const custoMao = parseMoedaBR(document.getElementById('maint-custo-mao').value) || 0;
     const notas = document.getElementById('maint-notas').value.trim();
 
     if (!item || !data || !km || km <= 0) {
         showToast("Preencha ao menos Item, Data e KM Atual para salvar o registro.", "warning");
         return;
     }
+    if (custoPeca < 0 || custoMao < 0) { showToast("Custos não podem ser negativos.", "warning"); return; }
+    if (new Date(data + 'T12:00:00') > new Date(Date.now() + 86400000)) {
+        if (!confirm("A data está no futuro. Salvar mesmo assim?")) return;
+    }
+    const kmVeiculo = (typeof getKmAtual === 'function') ? getKmAtual() : 0;
+    if (kmVeiculo > 0 && km > kmVeiculo && !confirm(`KM do registro (${km.toLocaleString('pt-BR')}) maior que o KM atual do veículo (${kmVeiculo.toLocaleString('pt-BR')}). Salvar mesmo assim?`)) return;
 
-    const registro = { sistema, item, marca, oficina, data, km, custoPeca, custoMao, notas, criadoEm: new Date().toISOString() };
+    const _norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const catalogoMatch = CATALOGO_MANUTENCAO.find(c => _norm(c.nome) === _norm(item));
+    const registro = { sistema, item, catalogoId: catalogoMatch ? catalogoMatch.id : null, marca, oficina, data, km, custoPeca, custoMao, notas, criadoEm: new Date().toISOString() };
 
     if (editandoManutencaoIndex !== null) {
         registro.criadoEm = registrosManutencao[editandoManutencaoIndex].criadoEm || registro.criadoEm;
@@ -1936,7 +2043,7 @@ function renderizarHistoricoManutencao() {
         return `
         <tr>
             <td>${escapeHtml(r.item) || '--'}</td>
-            <td>${(r.km || 0).toLocaleString()} KM</td>
+            <td>${Number.isFinite(Number(r.km)) ? Number(r.km).toLocaleString('pt-BR') : '--'} KM</td>
             <td>${formatarDataBR(r.data)}</td>
             <td>${custoPeca > 0 ? 'R$ ' + custoPeca.toFixed(2) : '--'}</td>
             <td>${custoMao > 0 ? 'R$ ' + custoMao.toFixed(2) : '--'}</td>
@@ -1950,6 +2057,8 @@ function renderizarHistoricoManutencao() {
 }
 
 function removerRegistroManutencao(index) {
+    if (!registrosManutencao[index]) return;
+    if (!confirm(`Remover o registro "${registrosManutencao[index].item}"?`)) return;
     registrosManutencao.splice(index, 1);
     salvarRegistrosManutencao();
     renderizarHistoricoManutencao();
@@ -2012,7 +2121,7 @@ function salvarPerfil() {
         km: parseInt(kmInput) || 0,
         marca: mInput || "",
         modelo: modSelect.selectedIndex > 0 ? modSelect.options[modSelect.selectedIndex].text : "",
-        ano: anoSelect.selectedIndex > 0 ? anoSelect.options[anoSelect.selectedIndex].text : "",
+        ano: anoSelect.value || "",
         anoCodigo: anoSelect.value || "",
         placa: placaInput.toUpperCase(),
         vin: vinInput.toUpperCase(),
@@ -2060,16 +2169,24 @@ function coletarDadosCompletos() {
         if (!v || !v.id) return;
         const pref = "car_v" + v.id + "_";
         const lerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]") || []; } catch (e) { return []; } };
+        const lerRaw = (k) => { try { const x = JSON.parse(localStorage.getItem(k) || "null"); return x; } catch (e) { return null; } };
         dadosPorVeiculo[v.id] = {
             registrosManutencao: lerJSON(pref + "maint_records"),
             abastecimentos: lerJSON(pref + "abastecimentos"),
-            listaNecessidades: lerJSON(pref + "lista_necessidades")
+            listaNecessidades: lerJSON(pref + "lista_necessidades"),
+            sensorProfile: lerRaw(pref + "sensor_profile"),
+            copilotoObs: lerRaw(pref + "diag_observacoes"),
+            copilotoFeedback: lerRaw(pref + "diag_feedback"),
+            diagComparativo: lerRaw(pref + "diag_comparativo")
         };
     });
+    let atualizadoEm = localStorage.getItem("car_dados_atualizados_em");
+    if (!atualizadoEm) { atualizadoEm = new Date().toISOString(); localStorage.setItem("car_dados_atualizados_em", atualizadoEm); }
     return {
         appNome: "AutoGestão X",
-        versaoFormato: 8,
+        versaoFormato: 9,
         exportadoEm: new Date().toISOString(),
+        atualizadoEm: atualizadoEm,
         vehicles: vehicles,
         activeIdx: getIdxAtivo(),
         dadosPorVeiculo: dadosPorVeiculo,
@@ -2082,7 +2199,10 @@ function coletarDadosCompletos() {
             vin: localStorage.getItem("car_vin"),
             tanqueCapacidade: localStorage.getItem("car_tanque_capacidade"),
             ultimaData: localStorage.getItem("car_ultima_data"),
-            mediaDiaria: localStorage.getItem("car_media_diaria")
+            mediaDiaria: localStorage.getItem("car_media_diaria"),
+            motor: localStorage.getItem("car_motor"),
+            combustivel: localStorage.getItem("car_combustivel"),
+            anoCodigo: localStorage.getItem("car_ano_codigo")
         },
         registrosManutencao: registrosManutencao,
         planoAquisicao: listaNecessidades,
@@ -2122,6 +2242,7 @@ function atualizarLogCount() {
 // Baixa um arquivo .json com todos os dados do veículo — serve como backup
 // e também como forma de levar os dados para outro dispositivo/instalação.
 function exportarDadosJSON() {
+    if (!confirm("O arquivo de backup contém placa, VIN/chassi, histórico e localização dos abastecimentos. Guarde em local seguro.\n\nExportar mesmo assim?")) return;
     const dados = coletarDadosCompletos();
     const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -2137,98 +2258,162 @@ function exportarDadosJSON() {
     URL.revokeObjectURL(url);
 }
 
+
+// ==========================================
+// VALIDAÇÃO/NORMALIZAÇÃO DE BACKUP
+// Backup importado ou vindo do Drive é entrada NÃO confiável: nada é gravado
+// antes de passar por aqui. Tipos são forçados, strings truncadas, IDs
+// duplicados regenerados e campos desconhecidos descartados.
+// ==========================================
+const _CAMPOS_NUMERICOS = new Set(['km','litros','precoLitro','custoTotal','custo','custoPeca','custoMao','nivelAntes','nivelDepois','vidaUtilPct','preco','quantidade','intervaloKm','intervaloMeses','kmTroca','kmAtual','tanqueCapacidade','mediaDiaria','lat','lng','precisao','valor','ano']);
+function _sanitizarValor(chave, valor, profundidade) {
+    if (valor === null || valor === undefined) return null;
+    if (_CAMPOS_NUMERICOS.has(chave)) {
+        const n = Number(valor);
+        return Number.isFinite(n) ? n : null;
+    }
+    if (typeof valor === 'number') return Number.isFinite(valor) ? valor : null;
+    if (typeof valor === 'boolean') return valor;
+    if (typeof valor === 'string') return valor.slice(0, 500);
+    if (Array.isArray(valor)) {
+        if (profundidade > 1) return null;
+        return valor.slice(0, 200).map(v => _sanitizarValor('', v, profundidade + 1)).filter(v => v !== null);
+    }
+    if (typeof valor === 'object') {
+        if (profundidade > 1) return null;
+        const out = {};
+        for (const [k, v] of Object.entries(valor).slice(0, 50)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+            const sv = _sanitizarValor(k, v, profundidade + 1);
+            out[k] = sv;
+        }
+        return out;
+    }
+    return null;
+}
+function _sanitizarColecao(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && typeof x === 'object' && !Array.isArray(x))
+              .slice(0, 5000)
+              .map(x => _sanitizarValor('', x, 0));
+}
+function _sanitizarVeiculo(v, idsVistos) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    let id = String(v.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+    if (!id || idsVistos.has(id)) {
+        id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+    idsVistos.add(id);
+    const txt = (x, max) => String(x || '').slice(0, max || 120);
+    return {
+        id,
+        km: Number.isFinite(Number(v.km)) ? Math.max(0, parseInt(v.km) || 0) : 0,
+        marca: txt(v.marca), modelo: txt(v.modelo),
+        ano: txt(v.ano, 4), anoCodigo: txt(v.anoCodigo, 20),
+        placa: txt(v.placa, 10).toUpperCase(), vin: txt(v.vin, 20).toUpperCase(),
+        tanqueCapacidade: txt(v.tanqueCapacidade, 10),
+        mediaDiaria: txt(v.mediaDiaria, 10) || '40',
+        motor: txt(v.motor), combustivel: txt(v.combustivel, 30)
+    };
+}
+function normalizarBackup(dados) {
+    if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return null;
+    const idsVistos = new Set();
+    let vehicles = [];
+    if (Array.isArray(dados.vehicles)) {
+        vehicles = dados.vehicles.map(v => _sanitizarVeiculo(v, idsVistos)).filter(Boolean).slice(0, 50);
+    } else if (dados.veiculo && typeof dados.veiculo === 'object') {
+        const v = _sanitizarVeiculo(dados.veiculo, idsVistos);
+        if (v) vehicles = [v];
+    }
+    if (vehicles.length === 0) return null;
+    let activeIdx = parseInt(dados.activeIdx) || 0;
+    activeIdx = Math.min(Math.max(activeIdx, 0), vehicles.length - 1);
+    const dadosPorVeiculo = {};
+    if (dados.dadosPorVeiculo && typeof dados.dadosPorVeiculo === 'object') {
+        // IDs podem ter sido regenerados: casa por posição quando o ID não bate.
+        const idsOriginais = Array.isArray(dados.vehicles) ? dados.vehicles.map(v => v && String(v.id)) : [];
+        vehicles.forEach((v, i) => {
+            const d = dados.dadosPorVeiculo[v.id] || dados.dadosPorVeiculo[idsOriginais[i]];
+            if (!d || typeof d !== 'object') return;
+            dadosPorVeiculo[v.id] = {
+                registrosManutencao: _sanitizarColecao(d.registrosManutencao),
+                abastecimentos: _sanitizarColecao(d.abastecimentos),
+                listaNecessidades: _sanitizarColecao(d.listaNecessidades),
+                sensorProfile: _sanitizarValor('', d.sensorProfile, 0),
+                copilotoObs: _sanitizarValor('', d.copilotoObs, 0),
+                copilotoFeedback: _sanitizarValor('', d.copilotoFeedback, 0),
+                diagComparativo: _sanitizarValor('', d.diagComparativo, 0)
+            };
+        });
+    }
+    const atualizadoEm = (typeof dados.atualizadoEm === 'string' && !Number.isNaN(Date.parse(dados.atualizadoEm)))
+        ? dados.atualizadoEm
+        : (typeof dados.exportadoEm === 'string' && !Number.isNaN(Date.parse(dados.exportadoEm)) ? dados.exportadoEm : null);
+    return {
+        vehicles, activeIdx, dadosPorVeiculo, atualizadoEm,
+        registrosManutencao: _sanitizarColecao(dados.registrosManutencao),
+        planoAquisicao: _sanitizarColecao(dados.planoAquisicao || dados.checklistPecas),
+        abastecimentos: _sanitizarColecao(dados.abastecimentos)
+    };
+}
+function aplicarBackupNormalizado(norm) {
+    // Remove coleções dos veículos substituídos (sem órfãos).
+    try { getVeiculos().forEach(v => { if (v && v.id) removerChavesVeiculo(v.id); }); } catch (e) {}
+    salvarVeiculos(norm.vehicles);
+    localStorage.setItem("car_active_idx", String(norm.activeIdx));
+    invalidarCacheVeiculos();
+    const temPorVeiculo = Object.keys(norm.dadosPorVeiculo).length > 0;
+    norm.vehicles.forEach(v => {
+        const d = norm.dadosPorVeiculo[v.id];
+        if (!d) return;
+        const pref = "car_v" + v.id + "_";
+        localStorage.setItem(pref + "maint_records", JSON.stringify(d.registrosManutencao));
+        localStorage.setItem(pref + "abastecimentos", JSON.stringify(d.abastecimentos));
+        localStorage.setItem(pref + "lista_necessidades", JSON.stringify(d.listaNecessidades));
+        if (d.sensorProfile) localStorage.setItem(pref + "sensor_profile", JSON.stringify(d.sensorProfile));
+        if (d.copilotoObs) localStorage.setItem(pref + "diag_observacoes", JSON.stringify(d.copilotoObs));
+        if (d.copilotoFeedback) localStorage.setItem(pref + "diag_feedback", JSON.stringify(d.copilotoFeedback));
+        if (d.diagComparativo) localStorage.setItem(pref + "diag_comparativo", JSON.stringify(d.diagComparativo));
+    });
+    if (!temPorVeiculo) {
+        registrosManutencao = norm.registrosManutencao;
+        salvarRegistrosManutencao();
+        listaNecessidades = norm.planoAquisicao;
+        localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
+        abastecimentos = norm.abastecimentos;
+        if (typeof salvarAbastecimentos === 'function') salvarAbastecimentos();
+    }
+    sincronizarLegado();
+    recarregarDadosVeiculoAtivo();
+    if (norm.atualizadoEm) localStorage.setItem("car_dados_atualizados_em", norm.atualizadoEm);
+    renderizarDadosGlobais();
+    renderizarSaudeVeiculo();
+    renderizarHistoricoManutencao();
+    renderizarPlanoNecessidades();
+}
+
 // Lê um arquivo .json exportado anteriormente e substitui os dados locais
 function importarDadosJSON(inputEl) {
     const file = inputEl.files[0];
     if (!file) return;
-
+    if (file.size > 5 * 1024 * 1024) {
+        showToast("Arquivo muito grande para um backup (máx. 5 MB).", "error");
+        inputEl.value = '';
+        return;
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
         try {
             const dados = JSON.parse(e.target.result);
-            if (!dados.veiculo && !dados.vehicles) {
-                throw new Error("Formato de arquivo inválido.");
-            }
-
-            const resumo = dados.vehicles
-                ? `${dados.vehicles.length} veículo(s) importado(s)`
-                : `${dados.veiculo?.marca || '?'} ${dados.veiculo?.modelo || ''}`;
-            if (!confirm(`Isso vai substituir os dados atuais deste dispositivo por:\n\n${resumo}\n\nDeseja continuar?`)) {
+            const norm = normalizarBackup(dados);
+            if (!norm) throw new Error("Formato de arquivo inválido.");
+            const resumo = norm.vehicles.map(v => `${v.marca} ${v.modelo}`.trim() || v.placa || 'veículo').join(', ');
+            if (!confirm(`Isso vai substituir os dados atuais deste dispositivo por:\n\n${norm.vehicles.length} veículo(s): ${resumo}\n\nDeseja continuar?`)) {
                 inputEl.value = '';
                 return;
             }
-
-            if (dados.vehicles && Array.isArray(dados.vehicles)) {
-                salvarVeiculos(dados.vehicles);
-                if (typeof dados.activeIdx === 'number') setIdxAtivo(dados.activeIdx);
-            } else {
-                const v = dados.veiculo;
-                const novoVeiculo = {
-                    id: Date.now().toString(36),
-                    km: parseInt(v.km) || 0,
-                    marca: v.marca || "",
-                    modelo: v.modelo || "",
-                    ano: v.ano || "",
-                    anoCodigo: "",
-                    placa: v.placa || "",
-                    vin: v.vin || "",
-                    tanqueCapacidade: v.tanqueCapacidade || "",
-                    motor: v.motor || "",
-                    combustivel: v.combustivel || "",
-                    mediaDiaria: v.mediaDiaria || "40"
-                };
-                const vehicles = getVeiculos();
-                const idxAtivo = getIdxAtivo();
-                if (vehicles[idxAtivo]) {
-                    vehicles[idxAtivo] = { ...vehicles[idxAtivo], ...novoVeiculo, id: vehicles[idxAtivo].id };
-                } else {
-                    vehicles.push(novoVeiculo);
-                    setIdxAtivo(vehicles.length - 1);
-                }
-                salvarVeiculos(vehicles);
-            }
-            sincronizarLegado();
-
-            // Backup v8+: coleções persistentes por veículo ("car_v{id}_...")
-            if (dados.dadosPorVeiculo && dados.vehicles && Array.isArray(dados.vehicles)) {
-                dados.vehicles.forEach(v => {
-                    if (!v || !v.id || !dados.dadosPorVeiculo[v.id]) return;
-                    const d = dados.dadosPorVeiculo[v.id];
-                    const pref = "car_v" + v.id + "_";
-                    if (d.registrosManutencao) localStorage.setItem(pref + "maint_records", JSON.stringify(d.registrosManutencao));
-                    if (d.abastecimentos) localStorage.setItem(pref + "abastecimentos", JSON.stringify(d.abastecimentos));
-                    if (d.listaNecessidades) localStorage.setItem(pref + "lista_necessidades", JSON.stringify(d.listaNecessidades));
-                });
-                recarregarDadosVeiculoAtivo();
-            }
-
-            registrosManutencao = Array.isArray(dados.registrosManutencao) ? dados.registrosManutencao : [];
-            registrosManutencao.forEach(r => {
-                if (r.custo !== undefined && r.custoPeca === undefined) {
-                    r.custoPeca = r.custo;
-                    r.custoMao = 0;
-                    delete r.custo;
-                }
-            });
-            salvarRegistrosManutencao();
-
-            // Checklist: aceita apenas arrays; em backups legados (sem dadosPorVeiculo) persiste.
-            listaNecessidades = Array.isArray(dados.checklistPecas) ? dados.checklistPecas
-                : Array.isArray(dados.planoAquisicao) ? dados.planoAquisicao : [];
-            if (!dados.dadosPorVeiculo) {
-                localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
-            }
-
-            if (Array.isArray(dados.abastecimentos)) {
-                abastecimentos = dados.abastecimentos;
-                salvarAbastecimentos();
-            }
-
-            renderizarDadosGlobais();
-            renderizarSaudeVeiculo();
-            renderizarHistoricoManutencao();
-            renderizarPlanoNecessidades();
-
+            aplicarBackupNormalizado(norm);
             showToast("Dados importados com sucesso!", "success");
         } catch (err) {
             console.error("Erro ao importar dados:", err);
@@ -2414,7 +2599,7 @@ function exportarRelatorioPDF() {
     CATALOGO_MANUTENCAO.forEach(catalogo => {
         quebrarPaginaSeNecessario(22);
 
-        const registrosDoItem = registrosManutencao.filter(r => r.item === catalogo.nome);
+        const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
         const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
 
         doc.setFontSize(9);
@@ -2801,7 +2986,11 @@ function mudarSubCategoria(sub) {
 }
 
 function calcularStatusPeca(peca, kmAtual, kmLastMaintenance) {
-    if (peca.vidaUtilKm <= 0) return { pct: 100, kmRestante: Infinity, vencida: false, proxima: false };
+    if (peca.vidaUtilKm <= 0) return { pct: 100, kmRestante: Infinity, vencida: false, proxima: false, semHistorico: false };
+    // Sem registro NÃO é "vencida desde 0 km": é histórico desconhecido.
+    if (!(peca.nome in kmLastMaintenance)) {
+        return { pct: null, kmRestante: null, vencida: false, proxima: false, semHistorico: true };
+    }
     const lastKm = kmLastMaintenance[peca.nome] || 0;
     const kmDesdeTroca = kmAtual - lastKm;
     const kmRestante = peca.vidaUtilKm - kmDesdeTroca;
@@ -2885,7 +3074,8 @@ function renderizarCatalogoInteligente() {
 
         const queryML = encodeURIComponent(`${peca.nome} ${marca} ${modelo}`);
         const urlML = `https://lista.mercadolivre.com.br/${queryML}`;
-        const kmLabel = peca.vidaUtilKm > 0 ? (status.kmRestante > 0 ? `Trocar em ~${status.kmRestante.toLocaleString()} km` : 'Troca atrasada!') : (peca.vidaUtilMeses ? `Vida útil: ${peca.vidaUtilMeses} meses` : '');
+        const kmLabel = status.semHistorico ? 'Sem histórico registrado — registre a última troca para acompanhar'
+            : peca.vidaUtilKm > 0 ? (status.kmRestante > 0 ? `Trocar em ~${status.kmRestante.toLocaleString('pt-BR')} km` : 'Troca atrasada!') : (peca.vidaUtilMeses ? `Vida útil: ${peca.vidaUtilMeses} meses` : '');
 
         html += `
             <div class="glass-card" style="display:flex; justify-content:space-between; align-items:center; padding:14px; margin-bottom:10px; border-left:3px solid ${corBorda};">
@@ -2898,7 +3088,7 @@ function renderizarCatalogoInteligente() {
                     <span style="display:block; font-size:10px; color:${status.vencida ? 'var(--danger)' : status.proxima ? 'var(--warning)' : '#94a3b8'}; margin-top:2px;">${kmLabel}</span>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center;">
-                    <a href="${urlML}" target="_blank" class="btn-main" style="width:auto; padding:8px 10px; font-size:9px; text-decoration:none; display:inline-block;">VER PREÇO</a>
+                    <a href="${urlML}" target="_blank" rel="noopener noreferrer" class="btn-main" style="width:auto; padding:8px 10px; font-size:9px; text-decoration:none; display:inline-block;">VER PREÇO</a>
                     <button class="btn-main" data-peca="${escapeHtml(peca.nome)}" data-prioridade="${escapeHtml(peca.prioridade || 'Média')}" ${jaNaLista ? 'disabled style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(34,197,94,0.1);color:var(--success);border:1px solid var(--success);opacity:0.5;cursor:default;"' : 'style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(0,242,255,0.1);color:var(--accent);border:1px solid var(--accent);" onclick="adicionarPecaComPreco(this.dataset.peca, this.dataset.prioridade)"'}>
                         ${jaNaLista ? '<i class="fas fa-check"></i>' : '+'}
                     </button>
@@ -2914,7 +3104,7 @@ function adicionarPecaComPreco(nome, prioridade) {
     if (listaNecessidades.some(item => item.nome === nome)) return;
     const precoStr = prompt(`Preço estimado para ${nome}:`, '');
     if (precoStr === null) return;
-    const preco = parseFloat(precoStr.replace(',', '.')) || 0;
+    const preco = Math.max(0, parseMoedaBR(precoStr) || 0);
     listaNecessidades.push({ nome, motivo: 'Seleção Manual', preco, prioridade, vidaUtilPct: 85 });
     localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
     showToast(`${nome} adicionado ao Checklist de Peças!`, "success");
@@ -2961,7 +3151,7 @@ function renderizarPlanoNecessidades() {
     });
 
     listaNecessidades.forEach((item, index) => {
-        totalEstimado += (item.preco || 0);
+        totalEstimado += (Number.isFinite(Number(item.preco)) ? Number(item.preco) : 0);
         const corAlerta = obterCorPrioridade(item.prioridade);
         
         container.innerHTML += `
@@ -2979,12 +3169,12 @@ function renderizarPlanoNecessidades() {
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
                     <span style="font-size:9px; color:#64748b;">Vida útil restante:</span>
-                    <span style="font-size:10px; color:${item.vidaUtilPct <= 20 ? 'var(--danger)' : corAlerta}; font-weight:bold;">${item.vidaUtilPct}%</span>
+                    <span style="font-size:10px; color:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; font-weight:bold;">${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : '--'}%</span>
                 </div>
                 <div style="width:100%; background:#1e293b; height:6px; border-radius:3px; overflow:hidden; margin-top:4px;">
-                    <div style="width:${item.vidaUtilPct}%; background:${item.vidaUtilPct <= 20 ? 'var(--danger)' : corAlerta}; height:100%;"></div>
+                    <div style="width:${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : 0}%; background:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; height:100%;"></div>
                 </div>
-                ${item.preco > 0 ? `<div style="font-size:11px; color:var(--success); margin-top:6px; font-weight:700;">R$ ${item.preco.toFixed(2)}</div>` : `<div style="font-size:10px; color:#475569; margin-top:6px; cursor:pointer;" onclick="editarPrecoPeca(${index})">+ Adicionar preço</div>`}
+                ${Number(item.preco) > 0 ? `<div style="font-size:11px; color:var(--success); margin-top:6px; font-weight:700;">R$ ${Number(item.preco).toFixed(2).replace('.', ',')}</div>` : `<div style="font-size:10px; color:#475569; margin-top:6px; cursor:pointer;" onclick="editarPrecoPeca(${index})">+ Adicionar preço</div>`}
             </div>
         `;
     });
@@ -3006,7 +3196,7 @@ function adicionarPecaCustom() {
     if (!nome || !nome.trim()) return;
     const motivo = prompt("Motivo / observação:", "Necessidade manual");
     const precoStr = prompt("Preço estimado (R$):", "");
-    const preco = parseFloat((precoStr || '0').replace(',', '.')) || 0;
+    const preco = Math.max(0, parseMoedaBR(precoStr || '0') || 0);
     const prioridade = prompt("Prioridade (Crítica, Alta, Média, Baixa):", "Média") || "Média";
     adicionarAosNecessarios(nome.trim(), motivo || "Necessidade manual", preco, prioridade, 85);
 }
@@ -3016,7 +3206,7 @@ function editarPrecoPeca(index) {
     const atual = listaNecessidades[index].preco || 0;
     const precoStr = prompt(`Preço para ${listaNecessidades[index].nome}:`, atual > 0 ? atual.toFixed(2) : '');
     if (precoStr === null) return;
-    listaNecessidades[index].preco = parseFloat(precoStr.replace(',', '.')) || 0;
+    listaNecessidades[index].preco = Math.max(0, parseMoedaBR(precoStr) || 0);
     localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
     showToast("Preço atualizado!", "success");
     renderizarPlanoNecessidades();
@@ -3088,11 +3278,12 @@ function inicializarMapa() {
 
     mapa = L.map('mapa-container', {
         zoomControl: false,
-        attributionControl: false
+        attributionControl: true
     }).setView([-23.55, -46.63], 12);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'
     }).addTo(mapa);
 
     L.control.zoom({ position: 'topright' }).addTo(mapa);
@@ -3135,9 +3326,9 @@ function renderizarMapaAbastecimentos() {
         const popup = `
             <div style="font-family:sans-serif; min-width:150px;">
                 <div style="font-weight:700; font-size:13px; margin-bottom:4px;">${escapeHtml(a.posto) || 'Posto não informado'}</div>
-                <div style="font-size:11px; color:#666;">${data} — ${a.litros}L</div>
-                ${a.custoTotal ? `<div style="font-size:11px; color:#666;">R$ ${a.custoTotal.toFixed(2)}</div>` : ''}
-                <div style="font-size:10px; color:#999; margin-top:4px;">${(a.km || 0).toLocaleString('pt-BR')} km</div>
+                <div style="font-size:11px; color:#666;">${data} — ${Number.isFinite(Number(a.litros)) ? Number(a.litros) : '--'}L</div>
+                ${Number(a.custoTotal) > 0 ? `<div style="font-size:11px; color:#666;">R$ ${Number(a.custoTotal).toFixed(2).replace('.', ',')}</div>` : ''}
+                <div style="font-size:10px; color:#999; margin-top:4px;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} km</div>
             </div>`;
         marker.bindPopup(popup);
         mapaMarkers.push(marker);
@@ -3205,6 +3396,8 @@ let postosCarregando = false;
 let postosCarregadoPara = null;
 let marcadorUsuario = null;
 let postosAvisoGeoMostrado = false;
+let _postosReqGeracao = 0;
+let postosSemLocalizacao = false;
 
 function distanciaMetros(lat1, lng1, lat2, lng2) {
     const R = 6371000, rad = Math.PI / 180;
@@ -3250,8 +3443,9 @@ const BANDEIRAS_POSTOS = [
 
 function bandeiraPostoInfo(marca) {
     const txt = String(marca || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const tokens = new Set(txt.split(/[^a-z0-9]+/).filter(Boolean));
     for (const b of BANDEIRAS_POSTOS) {
-        if (b.chaves.some(k => txt.includes(k))) return b;
+        if (b.chaves.some(k => k.includes(' ') ? txt.includes(k.trim()) : tokens.has(k))) return b;
     }
     return {
         nome: String(marca || ''),
@@ -3334,10 +3528,10 @@ function ultimoPrecoRegistradoPosto(posto) {
         const tokensA = new Set(nomeA.split(' ').filter(x => x.length >= 3));
         const overlapEspecifico = [...tokensA].filter(x => tokensAlvo.has(x) && !tokensMarca.has(x)).length;
         let score = 0;
-        if (alvoNome && nomeA === alvoNome) score = 5;
-        else if (alvoNome && (nomeA.includes(alvoNome) || alvoNome.includes(nomeA))) score = 4;
+        if (alvoNome && nomeA && nomeA === alvoNome) score = 5;
+        else if (alvoNome && nomeA && (nomeA.includes(alvoNome) || alvoNome.includes(nomeA))) score = 4;
         else if (overlapEspecifico >= 2) score = 3;
-        else if (alvoMarca && nomeA.includes(alvoMarca)) score = 2;
+        else if (alvoMarca && nomeA && nomeA.includes(alvoMarca)) score = 2;
         else if (overlapEspecifico === 1) score = 1;
         const t = a.data ? new Date(a.data).getTime() : 0;
         const item = {
@@ -3350,7 +3544,7 @@ function ultimoPrecoRegistradoPosto(posto) {
             melhor = item;
             melhorScore = score;
         }
-        if (alvoMarca && nomeA.includes(alvoMarca)) porBandeira.push(item);
+        if (alvoMarca && nomeA && nomeA.includes(alvoMarca)) porBandeira.push(item);
     }
 
     if (melhor) return melhor;
@@ -3510,7 +3704,7 @@ function renderizarListaPostos(postos) {
     const top = postos.slice(0, POSTOS_MAX_LISTA);
     el.innerHTML = `
         <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">
-            <i class="fas fa-gas-pump"></i> Postos próximos (${postos.length})
+            <i class="fas fa-gas-pump"></i> Postos próximos (${postos.length})${postosSemLocalizacao ? ' — referência: São Paulo (sem sua localização)' : ''}
         </div>
         <div style="display:flex; flex-direction:column; gap:6px;">
             ${top.map((p, i) => {
@@ -3566,6 +3760,7 @@ function desenharPostos(lista) {
 }
 
 function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
+    const geracao = ++_postosReqGeracao;
     const chaveArea = `${lat.toFixed(3)},${lng.toFixed(3)},${raio}`;
 
     if (!mapa) {
@@ -3608,8 +3803,18 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
     const cache = cacheGet(chave);
     let postos = null;
 
+    // Expurgo: nao acumular uma chave permanente por area visitada.
+    try {
+        const chavesPostos = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('geox_postos_') && k !== chave) chavesPostos.push(k);
+        }
+        chavesPostos.slice(0, Math.max(0, chavesPostos.length - 4)).forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
     if (!forcar && cache && (Date.now() - (cache.ts || 0)) < POSTOS_CACHE_TTL_MS) {
-        postos = cache.postos;
+        // Distancia cacheada era da origem antiga: recalcula para a atual.
+        postos = (cache.postos || []).map(p => ({ ...p, dist: distanciaMetros(lat, lng, p.lat, p.lng) }));
     }
 
     if (postos) {
@@ -3620,6 +3825,7 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
     if (el) el.innerHTML = `<div style="text-align:center; padding:14px; color:#94a3b8; font-size:11px;"><i class="fas fa-spinner fa-spin"></i> Buscando postos por perto...</div>`;
 
     buscarPostosOverpass(lat, lng, raio).then(lista => {
+        if (geracao !== _postosReqGeracao) return; // resposta antiga nao vence a nova
         try {
             cacheSet(chave, { ts: Date.now(), postos: lista });
             finalizarCarregamentoPostos(lista, chaveArea, el);
@@ -3628,11 +3834,13 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
             if (typeof AGXLogger !== 'undefined') AGXLogger.error('carregarPostosEmLocal.render', e.message, { stack: e.stack });
         }
     }).catch(e => {
+        if (geracao !== _postosReqGeracao) return;
         // Falhou na rede: usa cache vencido se existir; senão mostra erro (sem travar o flag).
         if (typeof AGXLogger !== 'undefined') AGXLogger.error('carregarPostosEmLocal.fetch', e.message || String(e));
         if (cache && Array.isArray(cache.postos) && cache.postos.length) {
-            finalizarCarregamentoPostos(cache.postos, chaveArea, el);
-            if (el) el.innerHTML = `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:9px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`;
+            const recalc = cache.postos.map(p => ({ ...p, dist: distanciaMetros(lat, lng, p.lat, p.lng) }));
+            finalizarCarregamentoPostos(recalc, chaveArea, el);
+            if (el) el.insertAdjacentHTML('afterbegin', `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:9px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`);
             return;
         }
         postosCarregando = false;
@@ -3687,8 +3895,9 @@ function carregarPostosProximos(forcar) {
 
     postosCarregando = true;
     navigator.geolocation.getCurrentPosition((pos) => {
+        postosSemLocalizacao = false;
         try {
-            if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao obtida', { lat: pos.coords.latitude, lng: pos.coords.longitude, raio: raio });
+            if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao obtida', { area: pos.coords.latitude.toFixed(2) + ',' + pos.coords.longitude.toFixed(2), raio: raio });
             carregarPostosEmLocal(pos.coords.latitude, pos.coords.longitude, raio, el, forcar);
         } catch (e) {
             postosCarregando = false;
@@ -3696,6 +3905,7 @@ function carregarPostosProximos(forcar) {
         }
     }, () => {
         postosCarregando = false;
+        postosSemLocalizacao = true;
         if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao negada/indisponivel — usando Sao Paulo');
         if (el) el.innerHTML = `<div style="text-align:center; padding:10px; color:#94a3b8; font-size:11px;"><i class="fas fa-location-dot" style="opacity:0.5;"></i> Sem localização — mostrando postos em São Paulo.</div>`;
         if (!postosAvisoGeoMostrado) {

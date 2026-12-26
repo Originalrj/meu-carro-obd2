@@ -1,8 +1,8 @@
 const https = require('https');
 
-const JWT = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczovL2FwcC5hcGlicmFzaWwuaW8vYXBpL3YyL2F1dGhvLmxvZ2luIiwiaWF0IjoxNzgzNzg1OTAwLCJleHAiOjE4MTUzMjE5MDAsIm5iZiI6MTc4Mzc4NTkwMCwianRpIjoiS0tEZkM5ZFhVa0xNRGlqIiwic3ViIjoiNTYwNzIifQ.QFPn5BQ1uXaWT9zsAqLSwTG60IOKAmR4o0ap_rptizo';
+const JWT = process.env.APIBRASIL_JWT || ''; // Nunca commitar o token: defina APIBRASIL_JWT no ambiente.
 
-const testPlate = 'NPW3C74'; // Example plate
+const testPlate = process.env.PLACA_TESTE || 'ABC1D23'; // Example plate
 
 function makeRequest(path, body) {
     return new Promise((resolve, reject) => {

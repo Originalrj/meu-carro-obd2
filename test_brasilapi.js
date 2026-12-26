@@ -35,8 +35,8 @@ function fetch(url, options = {}) {
 }
 
 async function main() {
-    const placa = 'NPW3C74';
-    const placa2 = 'HJB2D68';
+    const placa = process.env.PLACA_TESTE || 'ABC1D23';
+    const placa2 = process.env.PLACA_TESTE || 'ABC1D23';
 
     // Test 1: DETRAN SP API (free, no auth)
     console.log('\n--- DETRAN SP ---');
@@ -70,7 +70,7 @@ async function main() {
 
     // Test 6: Try the API Brasil with proper auth header format
     console.log('\n--- API Brasil v2 (retry) ---');
-    const JWT = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczovL2FwcC5hcGlicmFzaWwuaW8vYXBpL3YyL2F1dGhvLmxvZ2luIiwiaWF0IjoxNzgzNzg1OTAwLCJleHAiOjE4MTUzMjE5MDAsIm5iZiI6MTc4Mzc4NTkwMCwianRpIjoiS0tEZkM5ZFhVa0xNRGlqIiwic3ViIjoiNTYwNzIifQ.QFPn5BQ1uXaWT9zsAqLSwTG60IOKAmR4o0ap_rptizo';
+    const JWT = process.env.APIBRASIL_JWT || ''; // Nunca commitar o token: defina APIBRASIL_JWT no ambiente.
     try {
         const data = JSON.stringify({ placa: placa });
         await new Promise((resolve, reject) => {
