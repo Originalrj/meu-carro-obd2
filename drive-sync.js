@@ -7,7 +7,7 @@
 // o backup fica na pasta oculta appData da conta dele. Não é segredo.
 // Preencher após criar o projeto no Google Cloud Console e verificar o app;
 // enquanto vazio, vale o Client ID manual que o usuário cadastrar.
-const GDRIVE_CLIENT_ID_OFICIAL = '';
+const GDRIVE_CLIENT_ID_OFICIAL = '48349926491-3g27udhfj44mjtgo0oj3c1f0favpgalf.apps.googleusercontent.com';
 
 const GDRIVE_CONFIG = {
     CLIENT_ID: localStorage.getItem('gdrive_client_id') || GDRIVE_CLIENT_ID_OFICIAL,
