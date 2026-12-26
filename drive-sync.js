@@ -2,9 +2,18 @@
 // drive-sync.js — Sincronização com Google Drive
 // =============================================
 
+// Client ID oficial do app (projeto Google do desenvolvedor). Identifica o
+// APLICATIVO, não uma conta: cada usuário autoriza o acesso ao Drive dele e
+// o backup fica na pasta oculta appData da conta dele. Não é segredo.
+// Preencher após criar o projeto no Google Cloud Console e verificar o app;
+// enquanto vazio, vale o Client ID manual que o usuário cadastrar.
+const GDRIVE_CLIENT_ID_OFICIAL = '';
+
 const GDRIVE_CONFIG = {
-    CLIENT_ID: localStorage.getItem('gdrive_client_id') || '',
-    SCOPES: 'https://www.googleapis.com/auth/drive.file',
+    CLIENT_ID: localStorage.getItem('gdrive_client_id') || GDRIVE_CLIENT_ID_OFICIAL,
+    // appdata: pasta oculta do app no Drive do usuário (destino novo).
+    // drive.file: mantém acesso ao backup antigo na pasta visível AutoGestaoX.
+    SCOPES: 'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file',
     FILE_NAME: 'autogestaox_backup.json',
     FOLDER_NAME: 'AutoGestaoX',
     SYNC_INTERVAL_MS: 5 * 60 * 1000 // 5 minutos
@@ -195,7 +204,7 @@ async function buscarArquivoBackup() {
     if (!gdriveToken) return null;
     try {
         const resp = await fetch(
-            `https://www.googleapis.com/drive/v3/files?q=name='${GDRIVE_CONFIG.FILE_NAME}' and trashed=false&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,size)`,
+            `https://www.googleapis.com/drive/v3/files?q=name='${GDRIVE_CONFIG.FILE_NAME}' and trashed=false&spaces=appDataFolder,drive&orderBy=modifiedTime desc&fields=files(id,name,modifiedTime,size,parents)`,
             { headers: { 'Authorization': `Bearer ${gdriveToken}` } }
         );
         if (resp.status === 401) { sessaoDriveExpirada(); throw new Error('Sessão expirada'); }
@@ -248,9 +257,9 @@ async function uploadBackup(dados) {
             if (resp.status === 401) { sessaoDriveExpirada(); return false; }
             if (!resp.ok) throw new Error(`Update: ${resp.status}`);
         } else {
-            const folderId = await buscarOuCriarPasta();
-            const metadata = { name: GDRIVE_CONFIG.FILE_NAME, mimeType: 'application/json' };
-            if (folderId) metadata.parents = [folderId];
+            // Backup novo vai para a pasta oculta appData do usuário:
+            // não polui o Drive dele e só este app enxerga o arquivo.
+            const metadata = { name: GDRIVE_CONFIG.FILE_NAME, mimeType: 'application/json', parents: ['appDataFolder'] };
 
             const form = new FormData();
             form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));

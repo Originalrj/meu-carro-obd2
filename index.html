@@ -408,6 +408,17 @@
                             <i class="fas fa-sync-alt"></i> Sincronizar Agora
                         </button>
                     </div>
+                    <div style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.06);">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-size:12px; font-weight:700;"><i class="fas fa-chart-line" style="color:var(--accent);"></i> Ajudar a melhorar o app</span>
+                            <span id="telemetria-status" style="font-size:10px; color:#94a3b8;">Desativado (padrão)</span>
+                        </div>
+                        <small style="color:#94a3b8; display:block; margin:6px 0 10px;">Com sua permissão, enviamos métricas anônimas (versão do app, tipo de scanner, protocolo do carro, erros). Nunca nome, placa, localização ou dados do veículo.</small>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                            <button class="btn-main" style="background:var(--glass); color:var(--text); border:1px solid rgba(255,255,255,0.1); margin-bottom:0;" onclick="definirConsentimentoTelemetria(true)">Permitir</button>
+                            <button class="btn-main" style="background:var(--glass); color:var(--text); border:1px solid rgba(255,255,255,0.1); margin-bottom:0;" onclick="definirConsentimentoTelemetria(false)">Não permitir</button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- LOG DE DIAGNÓSTICO -->
@@ -535,6 +546,7 @@
 <script src="anomaly-db.js"></script>
 <script src="obd2.js"></script>
 <script src="ui.js"></script>
+<script src="telemetria.js"></script>
 <script src="drive-sync.js"></script>
 <script>
 if ('serviceWorker' in navigator) {
