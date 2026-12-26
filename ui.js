@@ -3565,6 +3565,95 @@ function formatarPrecoPosto(info) {
     return `R$ ${v.toFixed(2).replace('.', ',')}${comb}${data ? ' · ' + data : ''}${local}`;
 }
 
+
+// ==========================================
+// PREÇOS DE REFERÊNCIA DA ANP (precos_anp.json)
+// Levantamento semanal oficial da ANP, atualizado por GitHub Action
+// (scripts/atualizar_precos_anp.py). É média da cidade/estado na semana da
+// coleta — referência para não começar do zero, sempre com a data visível
+// e editável pelo usuário no registro.
+// ==========================================
+let precosANP = null;
+let municipioAtualANP = null; // { estado, municipio } normalizados
+
+function _normANP(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ').trim().toUpperCase();
+}
+async function carregarPrecosANP() {
+    if (precosANP) return precosANP;
+    try {
+        const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
+        if (cache && cache.dados && (Date.now() - cache.t) < 24 * 60 * 60 * 1000) {
+            precosANP = cache.dados;
+            return precosANP;
+        }
+    } catch (e) {}
+    try {
+        const resp = await fetchComTimeout('precos_anp.json', {}, 10000);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        precosANP = await resp.json();
+        try { localStorage.setItem('geox_precos_anp', JSON.stringify({ t: Date.now(), dados: precosANP })); } catch (e) {}
+    } catch (e) {
+        try {
+            const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
+            if (cache && cache.dados) precosANP = cache.dados;
+        } catch (e2) {}
+    }
+    return precosANP;
+}
+async function identificarMunicipioANP(lat, lng) {
+    try {
+        const resp = await fetchComTimeout(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=10&addressdetails=1`,
+            { headers: { 'Accept': 'application/json' } }, 8000);
+        if (!resp.ok) return null;
+        const geo = await resp.json();
+        const a = geo.address || {};
+        const municipio = a.city || a.town || a.village || a.municipality || '';
+        const estado = a.state || '';
+        if (municipio && estado) {
+            municipioAtualANP = { estado: _normANP(estado), municipio: _normANP(municipio) };
+        }
+    } catch (e) {}
+    return municipioAtualANP;
+}
+// Referência mais específica disponível: município -> estado -> Brasil.
+function referenciaPrecosANP() {
+    if (!precosANP) return null;
+    const semana = { inicio: precosANP.semanaInicio, fim: precosANP.semanaFim };
+    if (municipioAtualANP) {
+        const chave = municipioAtualANP.estado + '|' + municipioAtualANP.municipio;
+        if (precosANP.municipios && precosANP.municipios[chave]) {
+            return { nivel: 'municipio', rotulo: municipioAtualANP.municipio, precos: precosANP.municipios[chave], semana };
+        }
+        if (precosANP.estados && precosANP.estados[municipioAtualANP.estado]) {
+            return { nivel: 'estado', rotulo: municipioAtualANP.estado, precos: precosANP.estados[municipioAtualANP.estado], semana };
+        }
+    }
+    if (precosANP.brasil) return { nivel: 'brasil', rotulo: 'Brasil', precos: precosANP.brasil, semana };
+    return null;
+}
+function formatarSemanaANP(semana) {
+    if (!semana || !semana.fim) return '';
+    const fmt = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}`; };
+    return `semana de ${fmt(semana.inicio)} a ${fmt(semana.fim)}`;
+}
+// Preço médio de referência do combustível do veículo ativo (ou gasolina).
+function precoReferenciaAtualANP() {
+    const ref = referenciaPrecosANP();
+    if (!ref) return null;
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    const comb = _normANP(v && v.combustivel);
+    let produto = 'gasolina';
+    if (comb.includes('DIESEL')) produto = ref.precos.dieselS10 ? 'dieselS10' : 'diesel';
+    else if (comb === 'ETANOL' || comb === 'ALCOOL') produto = 'etanol';
+    else if (comb.includes('GNV')) produto = 'gnv';
+    const dados = ref.precos[produto] || ref.precos.gasolina;
+    if (!dados) return null;
+    return { produto, media: dados[0], min: dados[1], max: dados[2], postos: dados[3], ref };
+}
+
 // Prefill usado pelo card de postos: abre o cadastro de abastecimento com posto/preco.
 function registrarPrecoPostoRapido(indice) {
     const p = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos[indice] : null;
@@ -3573,7 +3662,8 @@ function registrarPrecoPostoRapido(indice) {
         showToast('Cadastro de abastecimento indisponível.', 'error');
         return;
     }
-    registrarAbastecimentoManual({ posto: p.nome || '', bandeira: p.marca || '', indice });
+    const refANP = (typeof precoReferenciaAtualANP === 'function') ? precoReferenciaAtualANP() : null;
+    registrarAbastecimentoManual({ posto: p.nome || '', bandeira: p.marca || '', indice, preco: refANP ? refANP.media : null });
 }
 
 function chaveCachePostos(lat, lng, raio) {
@@ -3702,7 +3792,18 @@ function renderizarListaPostos(postos) {
         return;
     }
     const top = postos.slice(0, POSTOS_MAX_LISTA);
-    el.innerHTML = `
+    const refANP = referenciaPrecosANP();
+    const fmtPreco = (x) => 'R$ ' + Number(x).toFixed(2).replace('.', ',');
+    const bannerANP = refANP ? `
+        <div style="background:rgba(0,242,255,0.05); border:1px solid rgba(0,242,255,0.15); border-radius:8px; padding:8px 10px; margin-bottom:8px; font-size:10px; color:#cbd5e1; line-height:1.5;">
+            <strong style="color:var(--accent);">Referência ANP — ${escapeHtml(refANP.rotulo)}</strong>
+            (${formatarSemanaANP(refANP.semana)}):<br>
+            ${refANP.precos.gasolina ? `Gasolina <strong>${fmtPreco(refANP.precos.gasolina[0])}</strong> (${fmtPreco(refANP.precos.gasolina[1])}–${fmtPreco(refANP.precos.gasolina[2])})` : ''}
+            ${refANP.precos.etanol ? ` · Etanol <strong>${fmtPreco(refANP.precos.etanol[0])}</strong>` : ''}
+            ${refANP.precos.dieselS10 ? ` · Diesel S10 <strong>${fmtPreco(refANP.precos.dieselS10[0])}</strong>` : ''}
+            <div style="font-size:8px; color:#64748b;">Média dos postos pesquisados pela ANP na cidade; o preço de cada posto pode variar. Toque em "Registrar preço" para informar o valor real.</div>
+        </div>` : '';
+    el.innerHTML = bannerANP + `
         <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">
             <i class="fas fa-gas-pump"></i> Postos próximos (${postos.length})${postosSemLocalizacao ? ' — referência: São Paulo (sem sua localização)' : ''}
         </div>
@@ -3728,7 +3829,7 @@ function renderizarListaPostos(postos) {
                         <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
                         ${precoTxt
                             ? `<div style="font-size:9px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:8px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
-                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">Sem preço registrado. <a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
+                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">${refANP && refANP.precos.gasolina ? `Ref. ANP na cidade: ${fmtPreco(refANP.precos.gasolina[0])} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
                     </div>
                     <div style="text-align:right; flex:0 0 auto;">
                         <div style="font-size:10px; font-weight:700; color:var(--accent);">${formatarDistancia(p.dist)}</div>
@@ -3896,6 +3997,9 @@ function carregarPostosProximos(forcar) {
     postosCarregando = true;
     navigator.geolocation.getCurrentPosition((pos) => {
         postosSemLocalizacao = false;
+        Promise.all([carregarPrecosANP(), identificarMunicipioANP(pos.coords.latitude, pos.coords.longitude)])
+            .then(() => { if (postosProximos.length) renderizarListaPostos(postosProximos); })
+            .catch(() => {});
         try {
             if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao obtida', { area: pos.coords.latitude.toFixed(2) + ',' + pos.coords.longitude.toFixed(2), raio: raio });
             carregarPostosEmLocal(pos.coords.latitude, pos.coords.longitude, raio, el, forcar);
@@ -3906,6 +4010,8 @@ function carregarPostosProximos(forcar) {
     }, () => {
         postosCarregando = false;
         postosSemLocalizacao = true;
+        municipioAtualANP = { estado: 'SAO PAULO', municipio: 'SAO PAULO' };
+        carregarPrecosANP().then(() => { if (postosProximos.length) renderizarListaPostos(postosProximos); }).catch(() => {});
         if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao negada/indisponivel — usando Sao Paulo');
         if (el) el.innerHTML = `<div style="text-align:center; padding:10px; color:#94a3b8; font-size:11px;"><i class="fas fa-location-dot" style="opacity:0.5;"></i> Sem localização — mostrando postos em São Paulo.</div>`;
         if (!postosAvisoGeoMostrado) {

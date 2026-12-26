@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autogestaox-v12';
+const CACHE_NAME = 'autogestaox-v13';
 
 // Arquivos do próprio app. Todos os scripts carregados pelo index.html precisam
 // estar aqui, senão o PWA abre offline sem uma parte das funcionalidades.
@@ -13,6 +13,7 @@ const APP_ASSETS = [
     './drive-sync.js',
     './manifest.json',
     './veiculos_db.json',
+    './precos_anp.json',
     './icons/icon-192.png',
     './icons/icon-512.png',
     './icons/icon-maskable-512.png'

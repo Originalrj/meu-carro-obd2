@@ -118,5 +118,9 @@ feita sobre o commit `2cc8773` da `main`. As correções estão na branch
 - Consumo médio pressupõe tanque cheio; registrar cheio/parcial melhora a
   média. Ranking de postos credita o snapshot ao posto novo (o combustível
   medido é o anterior) — tratar com janela posterior.
+- Preços de referência da ANP integrados em 26/12/2026: média municipal/
+  estadual semanal (`precos_anp.json`, atualizado por GitHub Action a partir
+  do LPC oficial), exibida com a semana da coleta e usada como prefill
+  editável. Preço por posto específico continua sendo o registro do usuário.
 - Google Drive continua dependendo de Client ID próprio do usuário
   (verificação do Google); embutir um oficial exige projeto verificado.

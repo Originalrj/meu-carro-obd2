@@ -4465,6 +4465,10 @@ async function registrarAbastecimentoManual(prefill) {
     const nivelAtual = (typeof getSensorValue === 'function' && !modoSimulacao) ? getSensorValue('nivelCombustivel') : null;
     const tanqueCap = getTanqueCapacidade ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
     const posicao = await obterPosicaoAtual();
+    if (typeof carregarPrecosANP === 'function') { try { await carregarPrecosANP(); } catch (e) {} }
+    if (posicao && typeof identificarMunicipioANP === 'function' && !municipioAtualANP) {
+        try { await identificarMunicipioANP(posicao.lat, posicao.lng); } catch (e) {}
+    }
     const historico = sugerirPostoHistorico();
 
     let postosProximos = [];
@@ -4528,7 +4532,7 @@ async function registrarAbastecimentoManual(prefill) {
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                 <div>
                     <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Preço/L (R$)</label>
-                    <input type="number" id="abast-preco" step="0.01" min="0" placeholder="Ex: 5.89"
+                    <input type="number" id="abast-preco" step="0.01" min="0" placeholder="Ex: 5.89" value="${(prefill && prefill.preco) ? Number(prefill.preco).toFixed(2) : ''}"
                         style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
                 </div>
                 <div>
@@ -4538,6 +4542,7 @@ async function registrarAbastecimentoManual(prefill) {
                 </div>
             </div>
 
+            ${(typeof precoReferenciaAtualANP === 'function' && precoReferenciaAtualANP()) ? (() => { const r = precoReferenciaAtualANP(); return `<div style="font-size:9px; color:#64748b; margin:-6px 0 12px;">Referência ANP (${escapeHtml(r.ref.rotulo)}, ${formatarSemanaANP(r.ref.semana)}): média R$ ${r.media.toFixed(2).replace('.', ',')} (${r.min.toFixed(2).replace('.', ',')}–${r.max.toFixed(2).replace('.', ',')}). Ajuste para o preço real da bomba.</div>`; })() : ''}
             <div id="abast-resultado" style="font-size:11px; color:#94a3b8; margin-bottom:12px; min-height:16px;"></div>
 
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
