@@ -1,0 +1,32 @@
+name: Atualizar preços ANP
+
+# A ANP publica o levantamento semanal (geralmente sexta). Rodamos sábado
+# de manhã (horário de Brasília) e também sob demanda.
+on:
+  schedule:
+    - cron: "0 13 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  precos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl
+      - run: python3 scripts/atualizar_precos_anp.py precos_anp.json
+      - name: Commitar se mudou
+        run: |
+          if git diff --quiet precos_anp.json; then
+            echo "Sem mudanças nos preços."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git add precos_anp.json
+          git commit -m "chore(precos): atualiza preços ANP da semana"
+          git push
