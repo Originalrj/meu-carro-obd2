@@ -4337,6 +4337,7 @@ function carregarAbastecimentos() {
 }
 
 function salvarAbastecimentos() {
+    if (typeof marcarDadosAlterados === 'function') marcarDadosAlterados();
     const chave = (typeof chaveV === 'function') ? chaveV("abastecimentos") : "car_abastecimentos";
     try { localStorage.setItem(chave, JSON.stringify(abastecimentos)); if (typeof marcarDadosAtualizados === 'function') marcarDadosAtualizados(); }
     catch (e) { showToast("Não foi possível salvar: armazenamento cheio.", "error"); }

@@ -385,7 +385,11 @@ function getVeiculoAtivo() {
 function marcarDadosAtualizados() {
     try { localStorage.setItem("car_dados_atualizados_em", new Date().toISOString()); } catch (e) {}
 }
+function marcarDadosAlterados() {
+    try { localStorage.setItem("car_dados_atualizados_em", new Date().toISOString()); } catch (e) {}
+}
 function salvarVeiculos(arr) {
+    marcarDadosAlterados();
     localStorage.setItem("car_vehicles", JSON.stringify(arr));
     _veiculosCache = arr;
     marcarDadosAtualizados();
@@ -705,6 +709,7 @@ function carregarRegistrosManutencao() {
 }
 
 function salvarRegistrosManutencao() {
+    marcarDadosAlterados();
     localStorage.setItem(chaveV("maint_records"), JSON.stringify(registrosManutencao));
     marcarDadosAtualizados();
 }
@@ -2090,6 +2095,7 @@ function editarRegistroManutencao(index) {
 }
 
 function salvarPerfil() {
+    marcarDadosAlterados();
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Salvou perfil');
     const kmInput = document.getElementById("inp-prof-km").value;
     const mInput = document.getElementById("inp-prof-marca").value;
@@ -2180,8 +2186,10 @@ function coletarDadosCompletos() {
             diagComparativo: lerRaw(pref + "diag_comparativo")
         };
     });
-    let atualizadoEm = localStorage.getItem("car_dados_atualizados_em");
-    if (!atualizadoEm) { atualizadoEm = new Date().toISOString(); localStorage.setItem("car_dados_atualizados_em", atualizadoEm); }
+    // Sem carimbo = aparelho novo/sem alterações: NÃO inventar "agora",
+    // senão um navegador vazio parece mais recente que o backup do Drive
+    // e sobrescreve os dados reais do outro aparelho.
+    const atualizadoEm = localStorage.getItem("car_dados_atualizados_em") || null;
     return {
         appNome: "AutoGestão X",
         versaoFormato: 9,

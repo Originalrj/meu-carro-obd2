@@ -304,6 +304,15 @@ async function downloadBackup() {
 // SINCRONIZAÇÃO INTELIGENTE
 // ==========================================
 
+function backupTemDadosReais(dados) {
+    if (!dados) return false;
+    if (Array.isArray(dados.abastecimentos) && dados.abastecimentos.length) return true;
+    if (Array.isArray(dados.registrosManutencao) && dados.registrosManutencao.length) return true;
+    if (dados.veiculo && (dados.veiculo.marca || dados.veiculo.modelo || dados.veiculo.placa)) return true;
+    const porVeiculo = dados.dadosPorVeiculo || {};
+    return Object.values(porVeiculo).some(d => d &&
+        ((d.abastecimentos || []).length || (d.registrosManutencao || []).length));
+}
 async function sincronizarComDrive() {
     if (!gdriveConnected || !gdriveToken) return;
     if (!tokenDriveValido()) { sessaoDriveExpirada(); return; }
@@ -330,7 +339,13 @@ async function sincronizarComDrive() {
                 const ultimaSync = new Date(localStorage.getItem('gdrive_last_sync') || 0);
                 const remotoMudouDesdeSync = arquivo.modifiedTime && new Date(arquivo.modifiedTime) > ultimaSync;
 
-                if (dataRemota > dataLocal) {
+                if (backupTemDadosReais(dadosRemotos) && !backupTemDadosReais(dadosLocais)) {
+                    // Aparelho novo/vazio: importa sem perguntar e nunca
+                    // sobrescreve o backup real com dados vazios.
+                    await importarDadosDoDrive(dadosRemotos);
+                    sincronizado = true;
+                    showToast('Dados importados do Google Drive!', 'success');
+                } else if (dataRemota > dataLocal) {
                     if (confirm('O Google Drive tem dados mais recentes.\n\n' +
                         `Drive: ${dataRemota.toLocaleString('pt-BR')}\nLocal: ${dataLocal.toLocaleString('pt-BR')}\n\n` +
                         'Deseja importar os dados do Drive?')) {
