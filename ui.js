@@ -1461,6 +1461,25 @@ async function preencherPerfil(marca, modelo, ano) {
     }
 }
 
+// Quilometragem quase nunca vem automática do OBD2 (poucos carros expõem
+// odômetro). Então toda informação manual de KM — manutenção, abastecimento,
+// edição do odômetro — atualiza o KM do veículo, e é esse KM que alimenta
+// os prazos de todas as outras manutenções.
+function atualizarKmVeiculo(kmNovo, fonte) {
+    const km = parseInt(kmNovo);
+    if (!km || km <= 0) return false;
+    const atual = getKmAtual();
+    if (km <= atual) return false;
+    const veiculos = getVeiculos();
+    const idx = getIdxAtivo();
+    if (veiculos[idx]) { veiculos[idx].km = km; salvarVeiculos(veiculos); }
+    try { localStorage.setItem("car_km", String(km)); } catch (e) {}
+    marcarDadosAlterados();
+    if (typeof AGXLogger !== 'undefined') AGXLogger.log('KM_ATUALIZADO', `${atual} -> ${km} (${fonte || 'manual'})`);
+    const odo = document.getElementById('txt-odometro');
+    if (odo) odo.firstChild.textContent = km.toLocaleString('pt-BR') + ' ';
+    return true;
+}
 function getKmAtual() {
     const v = getVeiculoAtivo();
     return v ? (parseInt(v.km) || 0) : (parseInt(localStorage.getItem("car_km")) || 0);
@@ -1964,7 +1983,8 @@ function saveMaintRecord() {
         if (!confirm("A data está no futuro. Salvar mesmo assim?")) return;
     }
     const kmVeiculo = (typeof getKmAtual === 'function') ? getKmAtual() : 0;
-    if (kmVeiculo > 0 && km > kmVeiculo && !confirm(`KM do registro (${km.toLocaleString('pt-BR')}) maior que o KM atual do veículo (${kmVeiculo.toLocaleString('pt-BR')}). Salvar mesmo assim?`)) return;
+    if (kmVeiculo > 0 && km > kmVeiculo + 50000 &&
+        !confirm(`KM do registro (${km.toLocaleString('pt-BR')}) muito acima do KM atual (${kmVeiculo.toLocaleString('pt-BR')}). Conferiu o odômetro? Salvar mesmo assim?`)) return;
 
     const _norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     const catalogoMatch = CATALOGO_MANUTENCAO.find(c => _norm(c.nome) === _norm(item));
@@ -1979,6 +1999,9 @@ function saveMaintRecord() {
         showToast("Manutenção registrada com sucesso!", "success");
     }
     salvarRegistrosManutencao();
+    if (atualizarKmVeiculo(km, 'manutencao')) {
+        showToast(`Odômetro atualizado para ${km.toLocaleString('pt-BR')} km — prazos das outras manutenções recalculados.`, "info", 6000);
+    }
 
     const nomeLower = item.toLowerCase();
     const removidos = [];
@@ -4044,3 +4067,165 @@ function carregarPostosProximos(forcar) {
         carregarPostosEmLocal(-23.55, -46.63, raio, el, true);
     }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 120000 });
 }
+
+// ==========================================
+// SIMPLICIDADE + ECONOMIA + LEMBRETES
+// ==========================================
+function mostrarPrimeiraVez() {
+    if (localStorage.getItem('geox_onboarding_visto')) return;
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'modal-onboarding';
+    modal.innerHTML = `
+        <div class="modal-content glass-card" style="max-width:420px; max-height:85vh; overflow-y:auto; padding:22px;">
+            <h4 style="margin:0 0 6px; color:var(--accent);">Bem-vindo ao AutoGestão X</h4>
+            <p style="font-size:12px; color:#94a3b8; margin:0 0 14px;">Ele cuida do seu carro em três frentes: diagnóstico, manutenção e gastos. Você pode usar sem scanner também.</p>
+            <div style="font-size:12px; line-height:1.7;">
+                <p><strong style="color:var(--accent);">1. Tem um scanner OBD2?</strong><br>
+                Plugue o adaptador na entrada OBD2 do carro (geralmente embaixo do painel, perto dos pedais), ligue a ignição e toque em <strong>Conectar ao carro</strong> na aba Diagnóstico. Precisa ser Bluetooth <strong>BLE</strong> — adaptador Bluetooth comum (clássico) não aparece no navegador.</p>
+                <p><strong style="color:var(--accent);">2. Não tem scanner?</strong><br>
+                Sem problema: registre abastecimentos e manutenções com a quilometragem do painel. É esse KM que o app usa para avisar quando cada serviço vence.</p>
+                <p><strong style="color:var(--accent);">3. Seus dados ficam com você</strong><br>
+                Tudo fica neste aparelho. Se quiser sincronizar, conecte seu Google Drive em Perfil → Configurações.</p>
+            </div>
+            <button class="btn-main" style="width:100%; margin-top:14px;" onclick="fecharPrimeiraVez()">Entendi, vamos lá</button>
+        </div>`;
+    document.body.appendChild(modal);
+}
+function fecharPrimeiraVez() {
+    localStorage.setItem('geox_onboarding_visto', '1');
+    document.getElementById('modal-onboarding')?.remove();
+}
+
+// Consumo médio real a partir dos abastecimentos com KM (tanque a tanque).
+function consumoMedioReal() {
+    const lista = (typeof abastecimentos !== 'undefined' ? abastecimentos : [])
+        .filter(a => a.km > 0 && a.litros > 0)
+        .sort((a, b) => a.km - b.km);
+    if (lista.length < 2) return null;
+    const kmRodados = lista[lista.length - 1].km - lista[0].km;
+    const litros = lista.slice(1).reduce((s, a) => s + a.litros, 0);
+    if (kmRodados <= 0 || litros <= 0) return null;
+    return kmRodados / litros;
+}
+function custoPorKm() {
+    const lista = (typeof abastecimentos !== 'undefined' ? abastecimentos : [])
+        .filter(a => a.km > 0).sort((a, b) => a.km - b.km);
+    if (lista.length < 2) return null;
+    const kmRodados = lista[lista.length - 1].km - lista[0].km;
+    if (kmRodados <= 0) return null;
+    const gastoComb = lista.reduce((s, a) => s + (a.custoTotal || 0), 0);
+    const gastoMaint = (typeof registrosManutencao !== 'undefined' ? registrosManutencao : [])
+        .filter(r => r.km >= lista[0].km && r.km <= lista[lista.length - 1].km)
+        .reduce((s, r) => s + (r.custoPeca || 0) + (r.custoMao || 0), 0);
+    if (gastoComb <= 0) return null;
+    return { total: (gastoComb + gastoMaint) / kmRodados, combustivel: gastoComb / kmRodados, manutencao: gastoMaint / kmRodados, kmRodados };
+}
+async function renderizarEconomia() {
+    const el = document.getElementById('dash-economia');
+    if (!el) return;
+    await carregarPrecosANP();
+    const ref = referenciaPrecosANP();
+    const fmt = (x) => 'R$ ' + Number(x).toFixed(2).replace('.', ',');
+    let html = '<div style="font-size:10px; color:var(--accent); text-transform:uppercase; font-weight:800; letter-spacing:1px; margin-bottom:8px;"><i class="fas fa-piggy-bank"></i> Economia</div>';
+    if (ref && ref.precos.gasolina && ref.precos.etanol) {
+        const g = ref.precos.gasolina[0], e = ref.precos.etanol[0];
+        const paridade = e / g;
+        const consumo = consumoMedioReal();
+        // Com consumo real em gasolina, etanol rende ~70% disso (estimativa
+        // declarada); sem histórico, usa a regra dos 70% como referência.
+        const valeEtanol = paridade < 0.70;
+        html += `<div style="font-size:12px; line-height:1.6;">
+            <strong>Etanol ou gasolina em ${escapeHtml(ref.rotulo)}?</strong><br>
+            Gasolina ${fmt(g)} · Etanol ${fmt(e)} (${formatarSemanaANP(ref.semana)}, ANP)<br>
+            O etanol está a <strong>${Math.round(paridade * 100)}%</strong> do preço da gasolina —
+            <strong style="color:${valeEtanol ? 'var(--success)' : 'var(--warning)'};">${valeEtanol ? 'vale abastecer com etanol' : 'vale abastecer com gasolina'}</strong>
+            ${consumo ? `<br><span style="color:#94a3b8; font-size:11px;">Seu consumo médio registrado: ${consumo.toFixed(1).replace('.', ',')} km/L. Custo estimado: gasolina ${fmt(g / consumo)}/km · etanol ${fmt(e / (consumo * 0.7))}/km.</span>` : '<span style="color:#94a3b8; font-size:11px;">(regra dos 70%; registre abastecimentos com KM para o cálculo usar seu consumo real)</span>'}
+        </div>`;
+    } else {
+        html += '<div style="font-size:12px; color:#94a3b8;">Preços de referência da ANP indisponíveis no momento.</div>';
+    }
+    const cpk = custoPorKm();
+    if (cpk) {
+        html += `<div style="font-size:12px; line-height:1.6; margin-top:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.06);">
+            <strong>Seu custo por km: ${fmt(cpk.total)}</strong>
+            <span style="color:#94a3b8; font-size:11px;">(combustível ${fmt(cpk.combustivel)} + manutenção ${fmt(cpk.manutencao)}, em ${cpk.kmRodados.toLocaleString('pt-BR')} km registrados)</span>
+        </div>`;
+    }
+    el.innerHTML = html;
+}
+
+// Lembretes: manutenções vencendo por KM (usa o KM manual mais recente) ou
+// por tempo, a partir do catálogo e do último registro de cada item.
+function proximasManutencoes() {
+    const kmAtual = getKmAtual();
+    const hoje = new Date();
+    const avisos = [];
+    CATALOGO_MANUTENCAO.forEach(cat => {
+        const regs = registrosManutencao.filter(r => registroDoCatalogo(r, cat))
+            .sort((a, b) => new Date(b.data) - new Date(a.data));
+        const ultimo = regs[0];
+        if (!ultimo) return;
+        if (cat.intervaloKm && ultimo.km > 0 && kmAtual > 0) {
+            const venceKm = ultimo.km + cat.intervaloKm;
+            const faltam = venceKm - kmAtual;
+            if (faltam <= 1000) avisos.push({ nome: cat.nome, texto: faltam <= 0
+                ? `vencida há ${Math.abs(faltam).toLocaleString('pt-BR')} km (era aos ${venceKm.toLocaleString('pt-BR')} km)`
+                : `vence em ${faltam.toLocaleString('pt-BR')} km (aos ${venceKm.toLocaleString('pt-BR')} km)`,
+                urgente: faltam <= 0 });
+        }
+        if (cat.intervaloMeses && ultimo.data) {
+            const vence = new Date(ultimo.data + 'T12:00:00');
+            vence.setMonth(vence.getMonth() + cat.intervaloMeses);
+            const dias = Math.round((vence - hoje) / 86400000);
+            if (dias <= 30) avisos.push({ nome: cat.nome, texto: dias <= 0
+                ? `vencida há ${Math.abs(dias)} dias por tempo`
+                : `vence em ${dias} dias por tempo`, urgente: dias <= 0 });
+        }
+    });
+    return avisos;
+}
+function renderizarLembretes() {
+    const el = document.getElementById('dash-lembretes');
+    if (!el) return;
+    const avisos = proximasManutencoes();
+    const kmAtual = getKmAtual();
+    let html = '<div style="font-size:10px; color:var(--accent); text-transform:uppercase; font-weight:800; letter-spacing:1px; margin-bottom:8px;"><i class="fas fa-bell"></i> Lembretes</div>';
+    if (!avisos.length) {
+        html += `<div style="font-size:12px; color:#94a3b8;">Nenhuma manutenção vencendo ${kmAtual ? `com o odômetro em ${kmAtual.toLocaleString('pt-BR')} km` : ''}. Registre manutenções com o KM para o app acompanhar os prazos.</div>`;
+    } else {
+        html += avisos.map(a => `<div style="font-size:12px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
+            <i class="fas ${a.urgente ? 'fa-exclamation-circle' : 'fa-clock'}" style="color:${a.urgente ? 'var(--danger)' : 'var(--warning)'};"></i>
+            <strong>${escapeHtml(a.nome)}</strong> — ${escapeHtml(a.texto)}</div>`).join('');
+    }
+    if ('Notification' in window && Notification.permission === 'default') {
+        html += `<button class="btn-main" style="margin-top:10px; font-size:11px; padding:8px;" onclick="ativarNotificacoes()">Receber aviso no celular</button>`;
+    }
+    el.innerHTML = html;
+}
+async function ativarNotificacoes() {
+    if (!('Notification' in window)) { showToast('Este navegador não suporta notificações.', 'warning'); return; }
+    const permissao = await Notification.requestPermission();
+    if (permissao === 'granted') {
+        showToast('Notificações ativadas. Avisaremos quando uma manutenção vencer.', 'success');
+        verificarNotificarManutencoes();
+    }
+    renderizarLembretes();
+}
+function verificarNotificarManutencoes() {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const avisos = proximasManutencoes().filter(a => a.urgente);
+    if (!avisos.length) return;
+    const chave = 'geox_notif_' + avisos.map(a => a.nome).join('|');
+    if (localStorage.getItem(chave)) return;
+    localStorage.setItem(chave, new Date().toISOString());
+    new Notification('AutoGestão X — manutenção vencida', {
+        body: avisos.map(a => `${a.nome}: ${a.texto}`).join('\n')
+    });
+}
+document.addEventListener('DOMContentLoaded', () => {
+    mostrarPrimeiraVez();
+    renderizarEconomia();
+    renderizarLembretes();
+    verificarNotificarManutencoes();
+});

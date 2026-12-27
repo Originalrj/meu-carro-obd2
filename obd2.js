@@ -4819,6 +4819,7 @@ async function confirmarAbastecimento() {
 
     abastecimentos.push(abast);
     salvarAbastecimentos();
+    if (typeof atualizarKmVeiculo === 'function') atualizarKmVeiculo(kmInput, 'abastecimento');
     fecharModalAbast();
     showToast(custoTotal > 0 ? `Abastecimento registrado: ${litros}L — R$ ${custoTotal.toFixed(2)}` : `Abastecimento registrado: ${litros}L`, "success");
     if (typeof renderizarAbastecimentos === 'function') renderizarAbastecimentos();
