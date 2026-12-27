@@ -2880,7 +2880,8 @@ const BANCO_PECAS = {
                 { id: "p1", nome: "Filtro de Óleo", vidaUtilKm: 10000, prioridade: "Alta" },
                 { id: "p2", nome: "Filtro de Ar do Motor", vidaUtilKm: 15000, prioridade: "Média" },
                 { id: "p3", nome: "Filtro de Combustível", vidaUtilKm: 10000, prioridade: "Alta" },
-                { id: "p4", nome: "Filtro de Cabine (Ar Cond.)", vidaUtilKm: 15000, prioridade: "Baixa" }
+                { id: "p4", nome: "Filtro de Cabine (Ar Cond.)", vidaUtilKm: 15000, prioridade: "Baixa" },
+                { id: "p44", nome: "Palhetas do Limpador (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 12 }
             ],
             "Fluidos": [
                 { id: "p5", nome: "Fluido de Arrefecimento", vidaUtilKm: 30000, prioridade: "Alta" },
@@ -2919,8 +2920,7 @@ const BANCO_PECAS = {
                 { id: "p18", nome: "Disco de Freio Traseiro (Par)", vidaUtilKm: 80000, prioridade: "Média" }
             ],
             "Fluido e Mangueiras": [
-                { id: "p19", nome: "Mangueira de Freio", vidaUtilKm: 60000, prioridade: "Alta" },
-                { id: "p20", nome: "Líquido de Freio (Troca)", vidaUtilKm: 20000, prioridade: "Alta" }
+                { id: "p19", nome: "Mangueira de Freio", vidaUtilKm: 60000, prioridade: "Alta" }
             ]
         }
     },
@@ -2928,7 +2928,7 @@ const BANCO_PECAS = {
         label: "Motor",
         subs: {
             "Óleo e Lubrificação": [
-                { id: "p21", nome: "Óleo de Motor 5W40 Sintético", vidaUtilKm: 10000, prioridade: "Alta" },
+                { id: "p21", nome: "Óleo de Motor (viscosidade do manual)", vidaUtilKm: 10000, prioridade: "Alta" },
                 { id: "p26", nome: "Vedação de Tela do Óleo", vidaUtilKm: 40000, prioridade: "Média" },
                 { id: "p27", nome: "Retentor do Virabrequim", vidaUtilKm: 100000, prioridade: "Média" }
             ],
@@ -2957,6 +2957,10 @@ const BANCO_PECAS = {
             ],
             "Embreagem": [
                 { id: "p34", nome: "Kit de Embreagem (Disco + Mola + Rolamento)", vidaUtilKm: 60000, prioridade: "Crítica" }
+            ],
+            "Pneus e Rodas": [
+                { id: "p42", nome: "Pneus (Jogo)", vidaUtilKm: 50000, prioridade: "Crítica" },
+                { id: "p43", nome: "Alinhamento e Balanceamento", vidaUtilKm: 10000, prioridade: "Média" }
             ]
         }
     },
@@ -2964,7 +2968,7 @@ const BANCO_PECAS = {
         label: "Elétrica",
         subs: {
             "Bateria e Carga": [
-                { id: "p35", nome: "Bateria 60Ah", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 48 },
+                { id: "p35", nome: "Bateria Automotiva", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 48 },
                 { id: "p36", nome: "Alternador", vidaUtilKm: 120000, prioridade: "Média" },
                 { id: "p37", nome: "Motor de Partida (Arranque)", vidaUtilKm: 150000, prioridade: "Média" }
             ],
@@ -2973,10 +2977,59 @@ const BANCO_PECAS = {
                 { id: "p39", nome: "Sensor O₂ (Sonda Lambda)", vidaUtilKm: 80000, prioridade: "Alta" }
             ],
             "Iluminação": [
-                { id: "p40", nome: "Farol Dianteiro (Par)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 }
+                { id: "p40", nome: "Farol Dianteiro (Par)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
+                { id: "p41", nome: "Lâmpadas do Farol (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 24 }
             ]
         }
     }
+};
+
+// Descrição e faixa de preço de referência por peça (valores aproximados de
+// mercado, só para o usuário ter noção — preço real é o da loja).
+const INFO_PECAS = {
+    "Filtro de Óleo": ["Troca junto com o óleo. Filtro saturado força a bomba e suja o óleo novo.", "R$ 20–60"],
+    "Filtro de Ar do Motor": ["Ar limpo para a mistura. Sujo aumenta consumo e perde força.", "R$ 30–90"],
+    "Filtro de Combustível": ["Protege bicos e bomba. Entupido causa falha e perda de potência.", "R$ 25–80"],
+    "Filtro de Cabine (Ar Cond.)": ["Ar do interior. Vencido dá mau cheiro e embaça o vidro.", "R$ 30–90"],
+    "Palhetas do Limpador (Par)": ["Visibilidade na chuva. Ressecadas riscam o vidro e não limpam.", "R$ 40–120"],
+    "Fluido de Arrefecimento": ["Evita superaquecimento e corrosão do radiador. Confira a cor/tipo do manual.", "R$ 60–180"],
+    "Fluido de Freio DOT4": ["Absorve umidade com o tempo e perde eficiência. Troca por prazo, não só km.", "R$ 40–100"],
+    "Fluido de Direção Hidráulica": ["Direção pesada ou ruído ao esterçar são sinais de troca.", "R$ 50–140"],
+    "Óleo de Transmissão": ["Câmbio manual e automático têm óleos diferentes — confira o manual.", "R$ 120–450"],
+    "Jogo de Velas de Ignição": ["Faísca da combustão. Gastas causam falha, consumo alto e luz da injeção.", "R$ 80–350"],
+    "Cabos de Vela (Jogo)": ["Levam a faísca às velas. Ressecados vazam corrente e falham na chuva.", "R$ 70–220"],
+    "Bobina de Ignição": ["Gera a alta tensão das velas. Falha causa engasgo e código P030x.", "R$ 150–600"],
+    "Sensor CKP (Câmbio)": ["Lê a rotação do virabrequim. Falha pode impedir a partida.", "R$ 90–300"],
+    "Sensor MAP": ["Mede pressão do coletor para dosar combustível.", "R$ 100–350"],
+    "Sensor MAF / Fluxo de Ar": ["Mede o ar admitido. Sujo desregula a mistura e o consumo.", "R$ 200–700"],
+    "Pastilha de Freio Dianteira": ["Item de segurança. Chiado e pedal baixo são sinais de troca.", "R$ 90–350"],
+    "Pastilha de Freio Traseira": ["Muitos carros usam tambor atrás — confirme se o seu tem disco traseiro.", "R$ 80–300"],
+    "Disco de Freio Dianteiro (Par)": ["Troca em par, junto com pastilhas novas. Tem variação sólido/ventilado.", "R$ 250–700"],
+    "Disco de Freio Traseiro (Par)": ["Só em carros com disco atrás. Confira antes de comprar.", "R$ 200–600"],
+    "Mangueira de Freio": ["Flexível que leva pressão à pinça. Rachada é risco de perder o freio.", "R$ 40–130"],
+    "Óleo de Motor (viscosidade do manual)": ["Use a viscosidade e norma do manual do seu carro — não chute.", "R$ 120–350"],
+    "Vedação de Tela do Óleo": ["Vazamento pelo cárter baixa o nível e pode fundir o motor.", "R$ 30–120"],
+    "Retentor do Virabrequim": ["Vazamento atrás da polia/correia. Troca exige desmontagem.", "R$ 40–150"],
+    "Kit Correia Dentada e Tensor": ["Se arrebentar, pode entortar válvulas. Troque kit completo no prazo.", "R$ 250–800"],
+    "Correia Alternador / Acessórios": ["Move alternador, direção e ar. Rachada pode arrebentar e parar o carro.", "R$ 60–220"],
+    "Termostato do Motor": ["Controla a temperatura. Travado superaquece ou roda frio demais.", "R$ 60–250"],
+    "Bomba de Água / Radiador": ["Circula o arrefecimento. Vazamento ou ruído pedem troca imediata.", "R$ 180–600"],
+    "Amortecedor Dianteiro (Par)": ["Estabilidade e frenagem. Troca em par, com batentes e coxins.", "R$ 450–1.400"],
+    "Amortecedor Traseiro (Par)": ["Troca em par. Carro balançando atrás é sinal clássico.", "R$ 350–1.100"],
+    "Mola Dianteira (Par)": ["Altura e conforto. Quebrada derruba um lado do carro.", "R$ 250–700"],
+    "Bucha de Balança": ["Folga causa ruído em buraco e desgaste irregular do pneu.", "R$ 50–200"],
+    "Pivô de Direção": ["Liga bandeja e manga de eixo. Folga é risco de segurança.", "R$ 70–280"],
+    "Terminal de Direção": ["Folga deixa a direção imprecisa e come o pneu.", "R$ 60–240"],
+    "Kit de Embreagem (Disco + Mola + Rolamento)": ["Pedal pesado, patinando ou trepidando são sinais. Troque o kit todo.", "R$ 600–1.800"],
+    "Pneus (Jogo)": ["Confira medida, índice de carga/velocidade no flanco do pneu atual.", "R$ 1.200–3.500"],
+    "Alinhamento e Balanceamento": ["Serviço, não peça. Faça a cada troca de pneu ou impacto forte.", "R$ 80–250"],
+    "Bateria Automotiva": ["Amperagem e lado do polo variam por versão — confira a atual.", "R$ 350–900"],
+    "Alternador": ["Carrega a bateria. Luz da bateria acesa andando é sinal de falha.", "R$ 500–1.600"],
+    "Motor de Partida (Arranque)": ["Gira o motor na partida. Clique sem girar pode ser ele ou a bateria.", "R$ 400–1.200"],
+    "Sensor de Temperatura (ECT)": ["Informa a temperatura à injeção. Falha desregula partida e ventoinha.", "R$ 60–220"],
+    "Sensor O₂ (Sonda Lambda)": ["Mede oxigênio do escape. Falha aumenta consumo e acende a injeção.", "R$ 180–600"],
+    "Farol Dianteiro (Par)": ["Lente opaca reduz a luz. Confirme lado e tipo de lâmpada.", "R$ 400–1.800"],
+    "Lâmpadas do Farol (Par)": ["Confira o encaixe (H4, H7, HB3...) no manual ou na lâmpada atual.", "R$ 40–200"]
 };
 
 const DIAGNOSTICO_PECAS = {
@@ -3116,9 +3169,10 @@ function renderizarCatalogoInteligente() {
                     </div>
                     <strong style="font-size:13px; color:#fff;">${escapeHtml(peca.nome)}</strong>
                     <span style="display:block; font-size:10px; color:${status.vencida ? 'var(--danger)' : status.proxima ? 'var(--warning)' : '#94a3b8'}; margin-top:2px;">${kmLabel}</span>
+                    ${(typeof INFO_PECAS !== 'undefined' && INFO_PECAS[peca.nome]) ? `<span style="display:block; font-size:10px; color:#94a3b8; margin-top:4px; line-height:1.4;">${escapeHtml(INFO_PECAS[peca.nome][0])}</span><span style="display:block; font-size:10px; color:var(--success); margin-top:2px;">Referência: ${escapeHtml(INFO_PECAS[peca.nome][1])}</span>` : ''}
+                    ${(typeof botoesAfiliadosHtml === 'function') ? botoesAfiliadosHtml(peca.nome, true) : ''}
                 </div>
                 <div style="display:flex; gap:8px; align-items:center;">
-                    <a href="${urlML}" target="_blank" rel="sponsored noopener noreferrer" class="btn-main" style="width:auto; padding:8px 10px; font-size:9px; text-decoration:none; display:inline-block;">VER PREÇO</a>
                     <button class="btn-main" data-peca="${escapeHtml(peca.nome)}" data-prioridade="${escapeHtml(peca.prioridade || 'Média')}" ${jaNaLista ? 'disabled style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(34,197,94,0.1);color:var(--success);border:1px solid var(--success);opacity:0.5;cursor:default;"' : 'style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(0,242,255,0.1);color:var(--accent);border:1px solid var(--accent);" onclick="adicionarPecaComPreco(this.dataset.peca, this.dataset.prioridade)"'}>
                         ${jaNaLista ? '<i class="fas fa-check"></i>' : '+'}
                     </button>
