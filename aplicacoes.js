@@ -111,3 +111,92 @@ function opcoesPastilhaVeiculo(veiculo) {
     if (comMotor.length) opcoes = comMotor;
     return opcoes.length ? opcoes : null;
 }
+
+// Bateria — catálogos Moura/Heliar (dez/2026). Polo positivo à direita em
+// todos os casos abaixo; o que varia é Ah, caixa e tecnologia (EFB/AGM
+// obrigatórias com start-stop — nunca substituir por convencional).
+const APLICACOES_BATERIA = [
+    { marca: /chevrolet|gm/i, modelo: /onix/i, opcoes: [
+        { anos: [2013, 2026], motor: /manual|1\.0|1\.4/i, rotulo: '50Ah convencional (Moura M50ED)', termo: 'bateria 50ah moura m50ed' },
+        { anos: [2020, 2024], motor: /automatico|automático/i, rotulo: '75Ah convencional caixa longa (Moura M75LD)', termo: 'bateria 75ah moura m75ld' } ] },
+    { marca: /hyundai/i, modelo: /hb20/i, opcoes: [
+        { anos: [2013, 2019], motor: /1\.0/i, rotulo: '50Ah convencional (Moura M50ED)', termo: 'bateria 50ah moura m50ed' },
+        { anos: [2013, 2026], motor: /1\.6/i, rotulo: '60Ah convencional caixa alta (Moura M60AD)', termo: 'bateria 60ah moura m60ad' },
+        { anos: [2020, 2026], motor: /start|diamond|platinum/i, rotulo: '60Ah AGM start-stop (Moura MA60AD)', termo: 'bateria 60ah agm moura ma60ad' } ] },
+    { marca: /fiat/i, modelo: /argo|cronos/i, opcoes: [
+        { anos: [2018, 2026], motor: /start|automatico|automático|gsr/i, rotulo: '60Ah EFB start-stop (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' },
+        { anos: [2020, 2026], motor: /manual/i, rotulo: '50Ah convencional (Moura M50ED)', termo: 'bateria 50ah moura m50ed' } ] },
+    { marca: /fiat/i, modelo: /mobi/i, opcoes: [
+        { anos: [2017, 2020], rotulo: '60Ah convencional (Moura M60AD)', termo: 'bateria 60ah moura m60ad' },
+        { anos: [2021, 2024], rotulo: '60Ah EFB (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' } ] },
+    { marca: /fiat/i, modelo: /\buno\b/i, opcoes: [
+        { anos: [2011, 2021], motor: /firefly|evolution/i, rotulo: '60Ah EFB start-stop (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' },
+        { anos: [2011, 2021], rotulo: '60Ah convencional c/ ar (Moura M60AD)', termo: 'bateria 60ah moura m60ad' } ] },
+    { marca: /volkswagen|vw/i, modelo: /polo|virtus/i, opcoes: [
+        { anos: [2018, 2026], motor: /gts/i, rotulo: '60Ah EFB (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' },
+        { anos: [2018, 2026], motor: /tsi|start/i, rotulo: '50Ah EFB start-stop (Moura MF50ED) — confira a etiqueta, há divergência 50/60', termo: 'bateria 50ah efb moura mf50ed' } ] },
+    { marca: /volkswagen|vw/i, modelo: /gol|voyage|saveiro/i, opcoes: [
+        { anos: [2009, 2015], rotulo: '60Ah convencional caixa baixa (Moura M60GD)', termo: 'bateria 60ah moura m60gd' },
+        { anos: [2016, 2023], rotulo: '50Ah convencional caixa alta (Moura M50ED)', termo: 'bateria 50ah moura m50ed' } ] },
+    { marca: /toyota/i, modelo: /corolla/i, opcoes: [
+        { anos: [2015, 2026], rotulo: '50Ah convencional (Moura M50ED) — algumas versões 60Ah, confira a etiqueta', termo: 'bateria 50ah moura m50ed' } ] },
+    { marca: /honda/i, modelo: /civic/i, opcoes: [
+        { anos: [2017, 2021], motor: /2\.0/i, rotulo: '60Ah convencional (Moura M60AD)', termo: 'bateria 60ah moura m60ad' } ] },
+    { marca: /renault/i, modelo: /kwid/i, opcoes: [
+        { anos: [2018, 2022], rotulo: '50Ah convencional (Moura M50ED)', termo: 'bateria 50ah moura m50ed' },
+        { anos: [2023, 2026], rotulo: '60Ah EFB start-stop (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' } ] },
+    { marca: /renault/i, modelo: /sandero|logan/i, opcoes: [
+        { anos: [2015, 2016], rotulo: '60Ah convencional (Moura M60AD)', termo: 'bateria 60ah moura m60ad' },
+        { anos: [2017, 2026], rotulo: '60Ah EFB (Moura MF60AD)', termo: 'bateria 60ah efb moura mf60ad' } ] },
+    { marca: /jeep/i, modelo: /renegade/i, opcoes: [
+        { anos: [2017, 2026], motor: /turbo|start|evo/i, rotulo: '72Ah EFB (Moura MF72LD)', termo: 'bateria 72ah efb moura mf72ld' },
+        { anos: [2016, 2026], rotulo: '72/75Ah caixa longa — confira a etiqueta', termo: 'bateria 75ah moura m75ld' } ] }
+];
+// Correia dentada x corrente — Gates/Dayco/Continental e manuais (dez/2026).
+// rotulo começando com CORRENTE = não indicar correia.
+const APLICACOES_CORREIA = [
+    { marca: /chevrolet|gm/i, modelo: /onix/i, opcoes: [
+        { anos: [2013, 2019], rotulo: 'Correia 111 dentes (Gates KS303) — troca 60.000 km', termo: 'kit correia dentada 111 dentes gates ks303' },
+        { anos: [2020, 2026], rotulo: 'Correia banhada a óleo 137 dentes — troca 240.000 km/15 anos', termo: 'correia dentada banhada oleo 137 dentes continental ct1227' } ] },
+    { marca: /hyundai/i, modelo: /hb20/i, opcoes: [
+        { anos: [2013, 2026], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] },
+    { marca: /fiat/i, modelo: /argo|cronos/i, opcoes: [
+        { anos: [2018, 2026], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] },
+    { marca: /fiat/i, modelo: /mobi/i, opcoes: [
+        { anos: [2017, 2026], motor: /firefly/i, rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' },
+        { anos: [2017, 2024], rotulo: 'Correia 129 dentes Fire Evo (Gates KS210) — troca 60.000 km/4 anos', termo: 'kit correia dentada 129 dentes gates ks210' } ] },
+    { marca: /fiat/i, modelo: /\buno\b/i, opcoes: [
+        { anos: [2011, 2021], motor: /firefly|1\.3/i, rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' },
+        { anos: [2011, 2021], rotulo: 'Correia 129 dentes Fire Evo (Gates KS210) — troca 60.000 km/3 anos', termo: 'kit correia dentada 129 dentes gates ks210' } ] },
+    { marca: /volkswagen|vw/i, modelo: /polo|virtus/i, opcoes: [
+        { anos: [2018, 2026], rotulo: 'Correia 163 dentes EA211 (Gates KS115) — troca 120.000 km/4,5 anos', termo: 'kit correia dentada 163 dentes gates ks115' } ] },
+    { marca: /volkswagen|vw/i, modelo: /gol|voyage|saveiro/i, opcoes: [
+        { anos: [2009, 2023], motor: /8v|ea111/i, rotulo: 'Correia 135 dentes EA111 8v (Gates KS104) — troca 60.000 km/3 anos', termo: 'kit correia dentada 135 dentes gates ks104' },
+        { anos: [2014, 2023], motor: /16v|msi|12v|ea211/i, rotulo: 'Correia 163 dentes EA211 (Gates KS115) — troca 120.000 km/4,5 anos', termo: 'kit correia dentada 163 dentes gates ks115' } ] },
+    { marca: /toyota/i, modelo: /corolla/i, opcoes: [
+        { anos: [2015, 2026], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] },
+    { marca: /honda/i, modelo: /civic/i, opcoes: [
+        { anos: [2017, 2021], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] },
+    { marca: /renault/i, modelo: /kwid/i, opcoes: [
+        { anos: [2018, 2026], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] },
+    { marca: /renault/i, modelo: /sandero|logan/i, opcoes: [
+        { anos: [2017, 2026], motor: /sce|1\.0|1\.6/i, rotulo: 'CORRENTE de comando (SCe) — sem correia dentada', termo: '' },
+        { anos: [2015, 2022], motor: /\brs\b|2\.0/i, rotulo: 'Correia 126 dentes RS 2.0 (Gates KS709)', termo: 'kit correia dentada 126 dentes gates ks709' },
+        { anos: [2015, 2016], rotulo: 'Correia 95/96 dentes (pré-SCe) — confirme o motor', termo: 'kit correia dentada gates sandero logan' } ] },
+    { marca: /jeep/i, modelo: /renegade/i, opcoes: [
+        { anos: [2016, 2021], motor: /diesel|2\.0/i, rotulo: 'Correia 199 dentes diesel (Gates KS228)', termo: 'kit correia dentada 199 dentes gates ks228' },
+        { anos: [2016, 2026], rotulo: 'CORRENTE de comando — sem correia dentada', termo: '' } ] }
+];
+function _opcoesDaBase(base, veiculo) {
+    if (!veiculo) return null;
+    const entrada = base.find(a => a.marca.test(veiculo.marca || '') && a.modelo.test(veiculo.modelo || ''));
+    if (!entrada) return null;
+    const ano = parseInt(veiculo.ano, 10) || 0;
+    const motor = String(veiculo.motor || '') + ' ' + String(veiculo.modelo || '');
+    let opcoes = entrada.opcoes.filter(o => !ano || (ano >= o.anos[0] && ano <= o.anos[1]));
+    const comMotor = opcoes.filter(o => o.motor && o.motor.test(motor));
+    if (comMotor.length) opcoes = comMotor;
+    return opcoes.length ? opcoes : null;
+}
+function opcoesBateriaVeiculo(v) { return _opcoesDaBase(APLICACOES_BATERIA, v); }
+function opcoesCorreiaVeiculo(v) { return _opcoesDaBase(APLICACOES_CORREIA, v); }

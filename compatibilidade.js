@@ -98,9 +98,11 @@ function nivelCertezaPeca(nomePeca) {
     // Disco de freio: consulta a base de aplicações do veículo.
     const _ehDisco = /disco de freio/i.test(nomePeca || '');
     const _ehPastilha = /pastilha/i.test(nomePeca || '');
-    if ((_ehDisco || _ehPastilha) && typeof opcoesDiscoVeiculo === 'function') {
+    const _ehBateria = /bateria/i.test(nomePeca || '');
+    const _ehCorreia = /correia dentada/i.test(nomePeca || '');
+    if ((_ehDisco || _ehPastilha || _ehBateria || _ehCorreia) && typeof opcoesDiscoVeiculo === 'function') {
         const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
-        const opcoes = _ehDisco ? opcoesDiscoVeiculo(v) : (typeof opcoesPastilhaVeiculo === 'function' ? opcoesPastilhaVeiculo(v) : null);
+        const opcoes = _ehDisco ? opcoesDiscoVeiculo(v) : _ehPastilha ? opcoesPastilhaVeiculo(v) : _ehBateria ? opcoesBateriaVeiculo(v) : opcoesCorreiaVeiculo(v);
         if (opcoes && opcoes.length === 1) {
             return { nivel: 'confirmada', regra: regraVariacaoPeca(nomePeca),
                      variante: { id: 'base', rotulo: opcoes[0].rotulo + ' (base de aplicações)', termo: opcoes[0].termo } };

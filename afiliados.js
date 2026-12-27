@@ -82,6 +82,10 @@ function botoesAfiliadosHtml(nomePeca, compacto) {
             <div style="font-size:8px; color:#64748b; margin-top:6px;">Ao escolher, guardamos a variante do seu carro e a busca já vai filtrada. Se não souber, não compre ainda — confira a peça atual ou pergunte ao mecânico.</div>
         </div>`;
     }
+    if (certeza.nivel === 'confirmada' && certeza.variante && /^CORRENTE/.test(certeza.variante.rotulo)) {
+        return `<div style="margin-top:8px; background:rgba(34,197,94,0.06); border:1px solid rgba(34,197,94,0.25); border-radius:8px; padding:10px; font-size:11px; color:#cbd5e1;">
+            <strong style="color:var(--success);"><i class="fas fa-check-circle"></i> Seu carro usa corrente de comando</strong> — não tem correia dentada para trocar. Mantenha o óleo correto e no prazo, é ele que protege a corrente.</div>`;
+    }
     const lojas = Object.keys(AFILIADOS_CONFIG);
     const botoes = lojas.map(loja => {
         const cfg = AFILIADOS_CONFIG[loja];
