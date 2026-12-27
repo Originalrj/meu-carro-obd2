@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autogestaox-v19';
+const CACHE_NAME = 'autogestaox-v20';
 
 // Arquivos do próprio app. Todos os scripts carregados pelo index.html precisam
 // estar aqui, senão o PWA abre offline sem uma parte das funcionalidades.
@@ -8,6 +8,7 @@ const APP_ASSETS = [
     './style.css',
     './logger.js',
     './afiliados.js',
+    './compatibilidade.js',
     './anomaly-db.js',
     './obd2.js',
     './ui.js',

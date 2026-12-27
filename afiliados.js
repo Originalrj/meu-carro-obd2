@@ -34,7 +34,14 @@ function _normAfiliado(s) {
 function termoBuscaPeca(nomePeca) {
     const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
     const carro = v ? [v.marca, v.modelo, v.ano].filter(Boolean).join(' ') : '';
-    return (nomePeca + ' ' + carro).trim();
+    const base = (typeof termoPecaComVariante === 'function') ? termoPecaComVariante(nomePeca) : nomePeca;
+    return (base + ' ' + carro).trim();
+}
+function escolherVarianteEComprar(nomePeca, varianteId, loja) {
+    if (typeof salvarVarianteConfirmada === 'function') salvarVarianteConfirmada(nomePeca, varianteId);
+    window.open(linkAfiliado(nomePeca, loja), '_blank', 'noopener');
+    if (typeof renderizarCatalogoInteligente === 'function') renderizarCatalogoInteligente();
+    if (typeof renderizarPlanoNecessidades === 'function') renderizarPlanoNecessidades();
 }
 function linkAfiliado(nomePeca, loja) {
     const direto = AFILIADOS_LINKS_DIRETOS[_normAfiliado(nomePeca)];
@@ -57,6 +64,24 @@ function linkAfiliado(nomePeca, loja) {
     }
 }
 function botoesAfiliadosHtml(nomePeca, compacto) {
+    // Peça com variação não confirmada: NÃO indica direto. Avisa, ensina a
+    // diferenciar e só busca depois que o usuário escolhe a variante.
+    const certeza = (typeof nivelCertezaPeca === 'function') ? nivelCertezaPeca(nomePeca) : { nivel: 'generica' };
+    if (certeza.nivel === 'variacao' && certeza.regra.variantes.length) {
+        const nomeEsc = String(nomePeca).replace(/'/g, "\\'");
+        const opcoes = certeza.regra.variantes.map(variante =>
+            `<button onclick="escolherVarianteEComprar('${nomeEsc}', '${variante.id}', 'mercadoLivre')"
+                style="background:rgba(255,197,66,0.12); color:var(--warning); border:1px solid var(--warning);
+                font-size:10px; font-weight:700; padding:8px 10px; border-radius:7px; cursor:pointer;">${variante.rotulo}</button>`
+        ).join(' ');
+        return `<div style="margin-top:8px; background:rgba(255,197,66,0.06); border:1px solid rgba(255,197,66,0.25); border-radius:8px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:var(--warning);"><i class="fas fa-exclamation-triangle"></i> ${certeza.regra.titulo}</div>
+            <p style="font-size:11px; color:#cbd5e1; margin:6px 0;">${certeza.regra.explicacao}</p>
+            <p style="font-size:11px; color:#94a3b8; margin:0 0 8px;">${certeza.regra.pergunta}</p>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">${opcoes}</div>
+            <div style="font-size:8px; color:#64748b; margin-top:6px;">Ao escolher, guardamos a variante do seu carro e a busca já vai filtrada. Se não souber, não compre ainda — confira a peça atual ou pergunte ao mecânico.</div>
+        </div>`;
+    }
     const lojas = Object.keys(AFILIADOS_CONFIG);
     const botoes = lojas.map(loja => {
         const cfg = AFILIADOS_CONFIG[loja];
@@ -65,6 +90,8 @@ function botoesAfiliadosHtml(nomePeca, compacto) {
             padding:${compacto ? '7px 9px' : '9px 12px'}; border-radius:7px; text-decoration:none; display:inline-block;">
             <i class="fas fa-shopping-cart"></i> ${cfg.rotulo}</a>`;
     }).join(' ');
-    return `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">${botoes}</div>
+    const selo = (certeza.nivel === 'confirmada' && certeza.variante)
+        ? `<div style="font-size:9px; color:var(--success); margin-top:8px;"><i class="fas fa-check-circle"></i> Variante confirmada do seu carro: ${certeza.variante.rotulo}</div>` : '';
+    return selo + `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">${botoes}</div>
         <div style="font-size:8px; color:#64748b; margin-top:4px;">Links de afiliado: se você comprar, o app pode ganhar uma comissão — sem custo extra para você. Confira a compatibilidade com seu carro antes de comprar.</div>`;
 }
