@@ -20,7 +20,7 @@ const VARIACOES_PECAS = [
         padrao: /disco de freio/i,
         titulo: 'Disco de freio tem variação neste carro',
         explicacao: 'Existem discos sólidos e ventilados (e diâmetros diferentes) para o mesmo modelo. O errado não encaixa na pinça.',
-        pergunta: 'Olhando o disco atual pela roda: ele é uma peça única (sólido) ou tem duas faces com canais de ar no meio (ventilado)?',
+        pergunta: 'Olhando o disco atual pela roda: ele é uma peça única (sólido) ou tem duas faces com canais de ar no meio (ventilado)? Em VW, a etiqueta de dados no porta-malas/manual traz códigos PR de 3 caracteres (ex.: 1ZA) que identificam o freio de fábrica — fotografe e compare com o anúncio.',
         variantes: [
             { id: 'ventilado-256', rotulo: 'Ventilado 256 mm', termo: 'disco freio dianteiro ventilado 256mm' },
             { id: 'solido-256', rotulo: 'Sólido 256 mm', termo: 'disco freio dianteiro solido 256mm' },
