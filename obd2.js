@@ -2851,13 +2851,16 @@ function parseObdResponse(response, pidCtx) {
         }
 
         if (line.startsWith("41 01")) {
-            const match = line.match(/^41 01 ([0-9A-F]{2}) ([0-9A-F]{2})/);
+            const match = line.match(/^41 01 ([0-9A-F]{2}) ([0-9A-F]{2})(?: ([0-9A-F]{2}) ([0-9A-F]{2}))?/);
             if (match) {
                 const byteA = parseInt(match[1], 16);
                 leiturasOBD.statusMIL = (byteA & 0x80) !== 0;
                 leiturasOBD.qtdDTCs = byteA & 0x7F;
                 marcarSensorSuportado('statusMIL', leiturasOBD.statusMIL, '0101');
                 marcarSensorSuportado('qtdDTCs', leiturasOBD.qtdDTCs, '0101');
+                if (match[3] && typeof decodificarReadiness === 'function') {
+                    window.__readiness = decodificarReadiness(parseInt(match[2], 16), parseInt(match[3], 16), parseInt(match[4], 16));
+                }
             }
         }
 
@@ -4254,6 +4257,7 @@ function gerarRelatorioCopilotoTexto() {
 }
 
 function renderizarCopilotoLocal() {
+    if (typeof renderizarVerificacoes === 'function') renderizarVerificacoes();
     const el = document.getElementById('diag-copiloto');
     if (!el) return;
     const ctx = gerarContextoIA();
