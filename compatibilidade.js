@@ -96,9 +96,11 @@ function salvarVarianteConfirmada(nomePeca, varianteId) {
 // Nível de certeza para exibir ao usuário.
 function nivelCertezaPeca(nomePeca) {
     // Disco de freio: consulta a base de aplicações do veículo.
-    if (/disco de freio/i.test(nomePeca || '') && typeof opcoesDiscoVeiculo === 'function') {
+    const _ehDisco = /disco de freio/i.test(nomePeca || '');
+    const _ehPastilha = /pastilha/i.test(nomePeca || '');
+    if ((_ehDisco || _ehPastilha) && typeof opcoesDiscoVeiculo === 'function') {
         const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
-        const opcoes = opcoesDiscoVeiculo(v);
+        const opcoes = _ehDisco ? opcoesDiscoVeiculo(v) : (typeof opcoesPastilhaVeiculo === 'function' ? opcoesPastilhaVeiculo(v) : null);
         if (opcoes && opcoes.length === 1) {
             return { nivel: 'confirmada', regra: regraVariacaoPeca(nomePeca),
                      variante: { id: 'base', rotulo: opcoes[0].rotulo + ' (base de aplicações)', termo: opcoes[0].termo } };
@@ -110,7 +112,7 @@ function nivelCertezaPeca(nomePeca) {
             if (escolhida) return { nivel: 'confirmada', regra: regraBase,
                 variante: { id: confirmada, rotulo: escolhida.rotulo, termo: escolhida.termo } };
             return { nivel: 'variacao', regra: Object.assign({}, regraBase, {
-                titulo: 'Seu carro tem ' + opcoes.length + ' discos possíveis',
+                titulo: 'Seu carro tem ' + opcoes.length + ' opções possíveis desta peça',
                 explicacao: 'Para o seu modelo/ano existem: ' + opcoes.map(o => o.rotulo).join(' ou ') + '. Comprar o outro não encaixa.',
                 variantes: opcoes.map((o, i) => ({ id: 'base-' + i, rotulo: o.rotulo, termo: o.termo }))
             }) };
