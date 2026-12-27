@@ -4061,26 +4061,44 @@ function interpretarContextoIA(ctx) {
         insuficientes.push('comparativo completo frio/quente/carga (capture os tres snapshots no painel acima)');
     }
 
+    // Persistencia: hipotese so nasce com leitura repetida (>=5 amostras e
+    // media fora da faixa) e contexto valido (motor quente p/ mistura).
+    const H = (ctx && ctx.historico) ? ctx.historico : {};
+    const persistente = (id, limiar) => {
+        const s = H[id];
+        return !!(s && s.amostras >= 5 && Math.abs(s.media) >= limiar);
+    };
+    const motorQuente = tem('tempMotor') ? val('tempMotor') >= 70 : null;
     const st = val('fuelTrimSTFT'), lt = val('fuelTrimLTFT');
     if (tem('fuelTrimSTFT') || tem('fuelTrimLTFT')) {
-        if ((st !== null && Math.abs(st) >= 10) || (lt !== null && Math.abs(lt) >= 10)) {
-            hipoteses.push({ titulo: 'Correcao de mistura significativa', confianca: 'media',
-                motivo: 'Fuel trim fora da faixa de rotina indica que a ECU esta compensando algo (ar, combustivel ou sensores).' });
+        const foraAgora = (st !== null && Math.abs(st) >= 10) || (lt !== null && Math.abs(lt) >= 10);
+        const persistiu = persistente('fuelTrimSTFT', 10) || persistente('fuelTrimLTFT', 10);
+        if (foraAgora && persistiu && motorQuente !== false) {
+            hipoteses.push({ titulo: 'Correcao de mistura significativa e persistente', confianca: 'media',
+                motivo: 'Fuel trim fora da faixa em leituras repetidas com motor quente: a ECU esta compensando algo (ar, combustivel ou sensores).' });
+        } else if (foraAgora) {
+            pontos.push('Fuel trim fora da faixa nesta leitura, mas ainda sem repeticao/contexto suficiente (motor quente + amostras) para virar hipotese. Continue rodando e reavalie.');
         }
     } else {
         insuficientes.push('analise de mistura por fuel trim (STFT/LTFT nao suportados ou sem leitura)');
     }
     if (tem('nivelO2')) {
         const o2 = val('nivelO2');
-        if (o2 < 0.1) pontos.push('O2 com tendencia pobre: pode ser vazamento de admissao ou injetor parcialmente obstruido.');
-        else if (o2 > 0.8) pontos.push('O2 com tendencia rica: pode ser injetor vazando, MAP com defeito ou pressao de combustivel alta.');
+        const sO2 = H['nivelO2'];
+        const o2Persistente = !!(sO2 && sO2.amostras >= 8);
+        if (!o2Persistente) {
+            if (o2 < 0.1 || o2 > 0.8) pontos.push('O2 fora da faixa nesta amostra; sonda oscila normalmente — aguardando repeticao para concluir tendencia.');
+        } else if (sO2.media < 0.25) pontos.push('O2 com tendencia pobre persistente: pode ser vazamento de admissao ou injetor parcialmente obstruido.');
+        else if (sO2.media > 0.65) pontos.push('O2 com tendencia rica persistente: pode ser injetor vazando, MAP com defeito ou pressao de combustivel alta.');
     } else {
         insuficientes.push('tendencia rico/pobre por sensor O2 (nao suportado ou sem leitura)');
     }
     if (tem('pressaoCombustivel')) {
         const pc = val('pressaoCombustivel');
-        if (pc < 300) hipoteses.push({ titulo: 'Pressao de combustivel abaixo do esperado', confianca: 'media',
-            motivo: 'Pode indicar bomba, filtro ou regulador. Confirmar com manometro antes de concluir.' });
+        const sPc = H['pressaoCombustivel'];
+        if (pc < 300 && sPc && sPc.amostras >= 5 && sPc.media < 300) hipoteses.push({ titulo: 'Pressao de combustivel abaixo do esperado (persistente)', confianca: 'media',
+            motivo: 'Leituras repetidas abaixo do esperado: bomba, filtro ou regulador. Confirmar com manometro antes de concluir.' });
+        else if (pc < 300) pontos.push('Pressao de combustivel baixa nesta leitura; aguardando repeticao para virar hipotese.');
     } else {
         insuficientes.push('analise do sistema de combustivel por pressao (sensor nao suportado)');
     }
