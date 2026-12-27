@@ -3104,7 +3104,8 @@ function renderizarCatalogoInteligente() {
         });
     }
 
-    let html = `
+    let html = (typeof blocoManualHtml === 'function') ? blocoManualHtml(v) : '';
+    html += `
         <div style="font-size:11px; color:#94a3b8; margin-bottom:5px; text-transform:uppercase;">
             PEÇAS COMPATÍVEIS${marca ? `: <strong style="color:var(--accent);">${escapeHtml(marca)} ${escapeHtml(modelo)}</strong>` : ''}
         </div>
