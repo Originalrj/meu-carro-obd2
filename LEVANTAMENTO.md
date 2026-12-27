@@ -108,8 +108,9 @@ feita sobre o commit `2cc8773` da `main`. As correções estão na branch
 - Diagnósticos/copiloto: conclusões ainda são de amostra única em vários
   cruzamentos; ideal é exigir persistência e contexto (closed loop,
   temperatura, carga) antes de afirmar causa.
-- Scanner só lê modo 03 (pendentes 07 e permanentes 0A não são lidos).
-- Sem reconexão automática BLE; init ELM não valida respostas AT.
+- Scanner completo em 26/12/2026: confirmados (03), pendentes (07),
+  permanentes (0A) e freeze frame (02); reconexão automática BLE (3
+  tentativas) e ATZ com retry no init. Falta validar no aparelho.
 - Acessibilidade restante: semântica completa de modais/combobox, alvos de
   toque pequenos em ações de ícone, textos de 7–10px em várias telas.
 - Performance: Leaflet/jsPDF carregados sempre; arquivos grandes sem

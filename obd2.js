@@ -1376,6 +1376,52 @@ async function conectarVeiculoAuto() {
     }
 }
 
+async function conectarGattElm(device) {
+try {
+    const server = await device.gatt.connect();
+
+    let connected = false;
+    for (const profile of ELM327_BLE_PROFILES) {
+        try {
+            const service = await server.getPrimaryService(profile.service);
+            bleCharacteristic = await service.getCharacteristic(profile.rx);
+            try {
+                bleTxCharacteristic = await service.getCharacteristic(profile.tx);
+            } catch (e) {
+                bleTxCharacteristic = bleCharacteristic;
+            }
+            connected = true;
+            bleWriteType = bleTxCharacteristic.properties.writeWithoutResponse ? 'writeWithoutResponse' : 'write';
+            console.log(`Conectado via UUID: ${profile.name} | Write type: ${bleWriteType}`);
+            AGXLogger.bleConnect(`Conectado via ${profile.name}`, { uuid: profile.uuid, writeType: bleWriteType });
+            noDataCount = 0;
+            Object.keys(pidFailures).forEach(k => delete pidFailures[k]);
+            Object.keys(pidSupport).forEach(k => pidSupport[k] = true);
+            Object.keys(pidUnsupported).forEach(k => delete pidUnsupported[k]);
+            _scanNoDataShown = false;
+            _ultimoReinitElm = 0;
+            _initSensorStatus();
+            Object.keys(leiturasOBD).forEach(k => {
+                if (k === 'statusCombustivel' || k === 'statusSistemaComb') leiturasOBD[k] = '--';
+                else if (k === 'statusMIL') leiturasOBD[k] = false;
+                else if (k === 'qtdDTCs') leiturasOBD[k] = 0;
+                else leiturasOBD[k] = null;
+            });
+            carregarPerfilSensoresVeiculo();
+            bleDataCount = 0;
+            break;
+        } catch (e) {
+            console.log(`UUID ${profile.name} não encontrado, tentando próximo...`);
+        }
+    }
+
+    return connected;
+} catch (e) {
+    console.warn('[BLE] conectarGattElm falhou:', e && e.message);
+    return false;
+}
+}
+
 async function conectarVeiculoBluetooth() {
     if (!navigator.bluetooth) {
         showToast("Seu navegador não suporta Web Bluetooth. Use Chrome Android.", "error");
@@ -1402,43 +1448,7 @@ async function conectarVeiculoBluetooth() {
 
         device.addEventListener('gattserverdisconnected', onBleDisconnect);
 
-        const server = await device.gatt.connect();
-
-        let connected = false;
-        for (const profile of ELM327_BLE_PROFILES) {
-            try {
-                const service = await server.getPrimaryService(profile.service);
-                bleCharacteristic = await service.getCharacteristic(profile.rx);
-                try {
-                    bleTxCharacteristic = await service.getCharacteristic(profile.tx);
-                } catch (e) {
-                    bleTxCharacteristic = bleCharacteristic;
-                }
-                connected = true;
-                bleWriteType = bleTxCharacteristic.properties.writeWithoutResponse ? 'writeWithoutResponse' : 'write';
-                console.log(`Conectado via UUID: ${profile.name} | Write type: ${bleWriteType}`);
-                AGXLogger.bleConnect(`Conectado via ${profile.name}`, { uuid: profile.uuid, writeType: bleWriteType });
-                noDataCount = 0;
-                Object.keys(pidFailures).forEach(k => delete pidFailures[k]);
-                Object.keys(pidSupport).forEach(k => pidSupport[k] = true);
-                Object.keys(pidUnsupported).forEach(k => delete pidUnsupported[k]);
-                _scanNoDataShown = false;
-                _ultimoReinitElm = 0;
-                _initSensorStatus();
-                Object.keys(leiturasOBD).forEach(k => {
-                    if (k === 'statusCombustivel' || k === 'statusSistemaComb') leiturasOBD[k] = '--';
-                    else if (k === 'statusMIL') leiturasOBD[k] = false;
-                    else if (k === 'qtdDTCs') leiturasOBD[k] = 0;
-                    else leiturasOBD[k] = null;
-                });
-                carregarPerfilSensoresVeiculo();
-                bleDataCount = 0;
-                break;
-            } catch (e) {
-                console.log(`UUID ${profile.name} não encontrado, tentando próximo...`);
-            }
-        }
-
+        const connected = await conectarGattElm(device);
         if (!connected) {
             throw new Error("Nenhum serviço BLE compatível encontrado no dispositivo.");
         }
@@ -1533,6 +1543,7 @@ function onBleDisconnect() {
     const estavaConectado = tipoConexao !== null;
     AGXLogger.bleDisconnect("Dispositivo Bluetooth desconectado", { manual });
 
+    const deviceConhecido = bleDevice;
     tipoConexao = null;
     bleCharacteristic = null;
     bleTxCharacteristic = null;
@@ -1543,10 +1554,42 @@ function onBleDisconnect() {
     atualizarUIDesconectado();
 
     if (estavaConectado && !manual) {
-        AGXLogger.log('CONEXAO_PERDIDA', 'Conexão OBD perdida — nenhum dado exibido ate reconectar ou ligar o simulado');
-        showToast("⚠️ CONEXÃO PERDIDA — nenhum dado será exibido até reconectar ou ligar o simulado.", "danger", 9000);
+        AGXLogger.log('CONEXAO_PERDIDA', 'Conexão OBD perdida — tentando reconectar automaticamente');
+        showToast("⚠️ Conexão perdida — tentando reconectar automaticamente...", "warning", 6000);
+        if (deviceConhecido) tentarReconectarBle(deviceConhecido);
     } else if (manual) {
         showToast("Desconectado. Nenhum dado será exibido até reconectar ou ligar o simulado.", "info");
+    }
+}
+
+
+let _reconectandoBle = false;
+async function tentarReconectarBle(device) {
+    if (_reconectandoBle || !device) return;
+    _reconectandoBle = true;
+    const esperas = [2000, 5000, 10000];
+    try {
+        for (let i = 0; i < esperas.length; i++) {
+            await new Promise(r => setTimeout(r, esperas[i]));
+            if (tipoConexao || modoSimulacao) return; // usuário já resolveu
+            AGXLogger.log('BLE_RECONNECT', `Tentativa ${i + 1} de reconexão automática`);
+            bleDevice = device;
+            const ok = await conectarGattElm(device);
+            if (!ok) { bleDevice = null; continue; }
+            modoSimulacao = false;
+            tipoConexao = 'ble';
+            atualizarBadgeconexao();
+            clearInterval(simulationIntervalId);
+            await bleCharacteristic.startNotifications();
+            bleCharacteristic.addEventListener('characteristicvaluechanged', onBleNotification);
+            atualizarUIConectado();
+            showToast("Bluetooth reconectado!", "success");
+            await inicializarPainelReal();
+            return;
+        }
+        showToast("Não consegui reconectar automaticamente. Toque em Conectar para tentar de novo.", "danger", 9000);
+    } finally {
+        _reconectandoBle = false;
     }
 }
 
@@ -1617,7 +1660,11 @@ async function inicializarPainelReal() {
         if (tipoConexao === 'serial') readLoop();
 
         await sendElmCommand("ATD"); await delay(baseDelay);
-        await sendElmCommand("ATZ"); await delay(isBle ? 2000 : 1000);
+        // Clones baratos às vezes ignoram o primeiro ATZ: tenta de novo se
+        // o prompt não voltar, em vez de seguir com o adaptador mudo.
+        let atzOk = await sendElmCommand("ATZ"); await delay(isBle ? 2000 : 1000);
+        if (!atzOk) { atzOk = await sendElmCommand("ATZ"); await delay(isBle ? 2000 : 1000); }
+        if (!atzOk) AGXLogger.log('ELM_ATZ_SEM_RESPOSTA', 'ATZ sem prompt após 2 tentativas — seguindo mesmo assim');
         await sendElmCommand("ATE0"); await delay(baseDelay);
         await sendElmCommand("ATL0"); await delay(baseDelay);
         await sendElmCommand("ATS0"); await delay(baseDelay);
@@ -1626,6 +1673,7 @@ async function inicializarPainelReal() {
         await sendElmCommand("ATSP0"); await delay(isBle ? 1000 : 500);
         try { await sendElmCommand("ATST64"); await delay(baseDelay); } catch(e) {}
 
+        try { await sendElmCommand("ATDP"); await delay(300); } catch(e) {}
         try { await sendElmCommand("0902"); await delay(800); } catch(e) { console.error("Falha VIN:", e); }
         try { await sendElmCommand("01A6"); await delay(500); } catch(e) { console.error("Falha Odo:", e); }
 
@@ -1685,7 +1733,7 @@ async function _processarFilaElm() {
             const command = item.command;
             lastPidSent = (command.startsWith('01') || command.startsWith('09'))
                 ? command.substring(0, 4)
-                : (command === '03' || command === '04' ? command : null);
+                : (['03','04','07','0A'].includes(command) || command.startsWith('02') ? command.substring(0,2) : null);
             let ok = false;
             try {
                 if (tipoConexao === 'ble') {
@@ -1963,9 +2011,10 @@ function decodeDTC(hexPair) {
 // P0133 virar P3300. Agora o alinhamento é decidido por auto-consistência
 // entre o byte de contagem e o número de pares.
 // ---------------------------------------------------------------------------
-function extrairDTCsDaLinha(line) {
+function extrairDTCsDaLinha(line, servicoResposta) {
+    const esperado = servicoResposta || '43';
     const tokens = String(line).trim().toUpperCase().split(/\s+/).filter(t => /^[0-9A-F]{2}$/.test(t));
-    if (!tokens.length || tokens[0] !== '43') return [];
+    if (!tokens.length || tokens[0] !== esperado) return [];
 
     let bytes = tokens.slice(1);
     // Remove padding 00 00 do fim ANTES de testar o byte de contagem:
@@ -2001,6 +2050,44 @@ function extrairDTCsDaLinha(line) {
     }
     return codigos;
 }
+
+
+// Estado do scanner completo: confirmados (03), pendentes (07),
+// permanentes (0A) e freeze frame (02). Renderiza uma vez no fim.
+let _scanResultados = null;
+const _SCAN_SERVICOS = { '03': '43', '07': '47', '0A': '4A' };
+
+// Freeze frame (modo 02): "42 <PID> 00 <bytes...>" — condições no momento
+// em que a falha foi registrada. Decodifica os PIDs mais úteis.
+function extrairFreezeFrameDaLinha(line) {
+    const tokens = String(line).trim().toUpperCase().split(/\s+/).filter(x => /^[0-9A-F]{2}$/.test(x));
+    if (tokens.length < 4 || tokens[0] !== '42') return null;
+    const pid = tokens[1];
+    const b = tokens.slice(3).map(x => parseInt(x, 16));
+    if (!b.length) return null;
+    switch (pid) {
+        case '02': return { codigoFreeze: decodeDTC(tokens[3] + (tokens[4] || '00')) };
+        case '04': return { cargaMotor: Math.round(b[0] * 100 / 255) + '%' };
+        case '05': return { tempMotor: (b[0] - 40) + ' °C' };
+        case '06': return { ajusteCombustivelCurto: ((b[0] - 128) * 100 / 128).toFixed(1) + '%' };
+        case '07': return { ajusteCombustivelLongo: ((b[0] - 128) * 100 / 128).toFixed(1) + '%' };
+        case '0B': return { pressaoAdmissao: b[0] + ' kPa' };
+        case '0C': return b.length >= 2 ? { rpm: Math.round((b[0] * 256 + b[1]) / 4) + ' rpm' } : null;
+        case '0D': return { velocidade: b[0] + ' km/h' };
+        case '0F': return { tempArAdmissao: (b[0] - 40) + ' °C' };
+        case '11': return { posAcelerador: Math.round(b[0] * 100 / 255) + '%' };
+        case '2F': return { nivelCombustivel: Math.round(b[0] * 100 / 255) + '%' };
+        default: return null;
+    }
+}
+const FREEZE_ROTULOS = {
+    cargaMotor: 'Carga do motor', tempMotor: 'Temperatura do motor',
+    ajusteCombustivelCurto: 'Ajuste de combustível (curto prazo)',
+    ajusteCombustivelLongo: 'Ajuste de combustível (longo prazo)',
+    pressaoAdmissao: 'Pressão de admissão', rpm: 'Rotação',
+    velocidade: 'Velocidade', tempArAdmissao: 'Temperatura do ar',
+    posAcelerador: 'Acelerador', nivelCombustivel: 'Nível de combustível'
+};
 
 // ---------------------------------------------------------------------------
 // Compatibilidade DTC x veículo
@@ -2394,6 +2481,10 @@ function parseObdResponse(response, pidCtx) {
             }
             // Painel de scan SÓ reage ao comando 03 em andamento. NO DATA de
             // PID comum não pode virar "sistema normal" nem consumir o aviso.
+            if (_scanResultados && _scanDtcEmAndamento) {
+                if (pidCtx === '03') _scanResultados.respondeu03 = false;
+                continue;
+            }
             if (_scanDtcEmAndamento && pidCtx === '03') {
                 _scanDtcEmAndamento = false;
                 const scanActive = document.getElementById('scan-active');
@@ -2417,6 +2508,7 @@ function parseObdResponse(response, pidCtx) {
             const servico = line.split(' ')[1];
             AGXLogger.log('ELM_7F', `Resposta negativa: ${line}`);
             if (servico === '04') _limpezaDtcConfirmada = false;
+            if (_scanResultados && _scanDtcEmAndamento) { continue; }
             if (servico === '03' && _scanDtcEmAndamento) {
                 _scanDtcEmAndamento = false;
                 const scanActive = document.getElementById('scan-active');
@@ -2432,6 +2524,14 @@ function parseObdResponse(response, pidCtx) {
             continue;
         }
 
+        if (/^(AUTO|ISO|SAE|USER)/i.test(line) && line.length > 3) {
+            window.__protocoloOBD = line.trim();
+            AGXLogger.log('ELM_PROTOCOLO', line.trim());
+            if (typeof registrarEventoTelemetria === 'function') {
+                registrarEventoTelemetria('conexao_obd', { transporte: tipoConexao || '', protocolo: line.trim() });
+            }
+            continue;
+        }
         if (line.startsWith("49 02")) {
             let cleanHex = line.replace(/49\s?02\s?01\s?/, "").replace(/\s/g, "");
             if (cleanHex.length >= 34) {
@@ -2488,12 +2588,27 @@ function parseObdResponse(response, pidCtx) {
             }
         }
 
+        if (_scanResultados && (line.startsWith("47") || line.startsWith("4A"))) {
+            const destino = line.startsWith("47") ? _scanResultados.pendentes : _scanResultados.permanentes;
+            extrairDTCsDaLinha(line, line.substring(0, 2)).forEach(c => { if (!destino.includes(c)) destino.push(c); });
+            continue;
+        }
+        if (_scanResultados && line.startsWith("42")) {
+            const ff = extrairFreezeFrameDaLinha(line);
+            if (ff) Object.assign(_scanResultados.freeze, ff);
+            continue;
+        }
         if (line.startsWith("43") && !dtcJaRenderizado) {
             dtcJaRenderizado = true;
             _scanDtcEmAndamento = false;
             // Resposta do modo 03: só aqui existem DTCs de verdade.
             // União de todas as linhas 43 (multi-ECU) desta resposta.
             const codigosDetectados = dtcUnidos;
+            if (_scanResultados) {
+                _scanResultados.confirmados = [...codigosDetectados];
+                _scanResultados.respondeu03 = true;
+                continue; // renderiza no fim do scan completo (07/0A/freeze)
+            }
             window.__lastDtcCodes = Array.isArray(codigosDetectados) ? [...codigosDetectados] : [];
             window.__lastDtcScanAt = Date.now();
             try { if (typeof renderizarAnaliseCilindros==='function') renderizarAnaliseCilindros(); } catch(e) {}
@@ -2954,8 +3069,83 @@ async function limparDTCs() {
     runScanner(); // re-escaneia para provar o estado pós-limpeza
 }
 
-// Nova versão do scanner acoplada ao novo layout preditivo
-function runScanner() {
+
+function renderizarResultadoScan() {
+    const r = _scanResultados || { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false };
+    _scanResultados = null;
+    _scanDtcEmAndamento = false;
+    document.getElementById('scan-active')?.classList.add('hidden');
+    document.getElementById('scan-result')?.classList.remove('hidden');
+    const resContent = document.getElementById('scan-result-content');
+    if (!resContent) return;
+
+    const filtrar = (lista) => {
+        const ok = [], ocultos = [];
+        (lista || []).forEach(c => {
+            const compat = dtcCompativelComVeiculo(c);
+            if (compat.ok) ok.push(c); else ocultos.push(c);
+        });
+        return { ok, ocultos };
+    };
+    const conf = filtrar(r.confirmados);
+    const pend = filtrar(r.pendentes);
+    const perm = filtrar(r.permanentes);
+    window.__lastDtcCodes = [...conf.ok];
+    window.__lastDtcScanAt = Date.now();
+    try { if (typeof renderizarAnaliseCilindros === 'function') renderizarAnaliseCilindros(); } catch (e) {}
+    if (typeof AGXLogger !== 'undefined') {
+        AGXLogger.dtcScan({ detectados: r.confirmados, exibidos: conf.ok, ocultos: conf.ocultos, veiculo: descreverVeiculoParaLog() });
+    }
+
+    if (!r.respondeu03 && !conf.ok.length && !pend.ok.length && !perm.ok.length) {
+        resContent.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px"><i class="fas fa-exclamation-triangle"></i> SEM RESPOSTA DA ECU</div>
+            <p style="font-size:12px; margin:5px 0 15px;">O adaptador não obteve resposta ao ler os códigos. Isso NÃO significa ausência de falhas — verifique a ignição ligada e tente de novo.</p>`;
+        return;
+    }
+
+    let html = '';
+    const secao = (titulo, cor, icone, codigos, explicacao) => {
+        if (!codigos.length) return '';
+        let s = `<div style="color:${cor}; font-weight:800; font-size:10px; margin:10px 0 4px; text-transform:uppercase;"><i class="fas ${icone}"></i> ${titulo} (${codigos.length})</div>`;
+        if (explicacao) s += `<p style="font-size:10px; color:#94a3b8; margin:0 0 6px;">${explicacao}</p>`;
+        codigos.forEach(c => { s += gerarHtmlErroTorque(c); });
+        return s;
+    };
+
+    if (!conf.ok.length && !pend.ok.length && !perm.ok.length) {
+        html = `<div style="color:var(--success); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-check-circle"></i> Nenhum código de falha — confirmados, pendentes e permanentes limpos.</div>`;
+    } else {
+        html += secao('Erros confirmados', 'var(--danger)', 'fa-exclamation-triangle', conf.ok,
+            'Falhas já confirmadas pela central — são as que acendem a luz da injeção.');
+        html += secao('Erros pendentes', 'var(--warning)', 'fa-hourglass-half', pend.ok,
+            'Falha detectada uma vez, ainda não confirmada. Se repetir, vira erro confirmado e acende a luz. Vale acompanhar.');
+        html += secao('Erros permanentes', '#c084fc', 'fa-lock', perm.ok,
+            'Códigos que a central guarda mesmo após limpar — só somem quando o reparo é feito e o carro roda sem a falha. Não dá para apagar pelo scanner.');
+    }
+
+    const ff = r.freeze || {};
+    const ffLinhas = Object.keys(FREEZE_ROTULOS).filter(k => ff[k])
+        .map(k => `<div style="display:flex; justify-content:space-between; padding:2px 0;"><span style="color:#94a3b8;">${FREEZE_ROTULOS[k]}</span><strong>${escapeHtml(String(ff[k]))}</strong></div>`).join('');
+    if (ffLinhas) {
+        html += `<div style="margin-top:12px; background:rgba(0,242,255,0.05); border:1px solid rgba(0,242,255,0.15); border-radius:8px; padding:10px; font-size:11px;">
+            <div style="color:var(--accent); font-weight:800; font-size:10px; text-transform:uppercase; margin-bottom:6px;"><i class="fas fa-camera"></i> Freeze frame${ff.codigoFreeze ? ' — ' + escapeHtml(ff.codigoFreeze) : ''}</div>
+            <p style="font-size:10px; color:#94a3b8; margin:0 0 6px;">Condições do motor no momento em que a falha foi registrada:</p>
+            ${ffLinhas}</div>`;
+    }
+
+    const ocultos = [...conf.ocultos, ...pend.ocultos, ...perm.ocultos];
+    if (ocultos.length) {
+        html += `<p style="font-size:10px; color:var(--warning); margin-top:8px;">Código incompatível com o veículo cadastrado foi ocultado: ${escapeHtml([...new Set(ocultos)].join(', '))}. Confira o combustível no Perfil ou repita a leitura.</p>`;
+    }
+    if (conf.ok.length) {
+        html += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[4]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
+        html += `<button class="btn-main" style="background:var(--danger); color:#fff; font-size:10px; padding:8px 12px; margin-top:8px; margin-left:5px;" onclick="limparDTCs()">🗑 Limpar DTCs</button>`;
+    }
+    resContent.innerHTML = html;
+}
+
+// Scanner completo: 03 confirmados, 07 pendentes, 0A permanentes, 02 freeze frame
+async function runScanner() {
     document.getElementById('scan-idle')?.classList.add('hidden');
     document.getElementById('scan-result')?.classList.add('hidden');
     document.getElementById('scan-active')?.classList.remove('hidden');
@@ -2971,18 +3161,22 @@ function runScanner() {
         }
         _scanDtcEmAndamento = true;
         _scanNoDataShown = false;
-        sendElmCommand("03").then(() => {
-            // Se nada renderizou (timeout/fragmentação), avisa em vez de girar para sempre.
-            setTimeout(() => {
+        _scanResultados = { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false };
+        const etapas = ['03', '07', '0A'];
+        for (const cmd of etapas) {
+            if (!_scanDtcEmAndamento) return; // desconectou no meio
+            await sendElmCommand(cmd);
+            await new Promise(r => setTimeout(r, 150));
+        }
+        // Freeze frame só faz sentido se há código confirmado
+        if (_scanResultados && _scanResultados.confirmados.length) {
+            for (const pid of ['02','04','05','06','07','0B','0C','0D','0F','11','2F']) {
                 if (!_scanDtcEmAndamento) return;
-                _scanDtcEmAndamento = false;
-                document.getElementById('scan-active')?.classList.add('hidden');
-                document.getElementById('scan-result')?.classList.remove('hidden');
-                const res = document.getElementById('scan-result-content');
-                if (res) res.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Sem resposta da ECU</div>
-                    <p style="font-size:12px; margin:5px 0 15px;">A leitura de códigos não retornou. Isso NÃO significa ausência de falhas — verifique a ignição e tente de novo.</p>`;
-            }, 1500);
-        });
+                await sendElmCommand('02' + pid + '00');
+                await new Promise(r => setTimeout(r, 80));
+            }
+        }
+        renderizarResultadoScan();
         return;
     }
 

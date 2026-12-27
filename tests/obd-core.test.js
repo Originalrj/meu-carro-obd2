@@ -216,3 +216,19 @@ test('normalizarBackup rejeita lixo e coage tipos', () => {
     assert.equal(abast.litros, null);
     assert.equal(abast.km, 100);
 });
+
+test('scanner completo: pendentes (47) e permanentes (4A)', () => {
+    assert.deepEqual([...ctx.extrairDTCsDaLinha('47 01 03 01', '47')], ['P0301']);
+    assert.deepEqual([...ctx.extrairDTCsDaLinha('4A 04 20', '4A')], ['P0420']);
+    assert.deepEqual([...ctx.extrairDTCsDaLinha('47 00 00', '47')], []);
+    // frame de outro serviço não vaza para a categoria errada
+    assert.deepEqual([...ctx.extrairDTCsDaLinha('43 03 00', '47')], []);
+});
+
+test('freeze frame (modo 02) decodifica condições da falha', () => {
+    assert.equal(ctx.extrairFreezeFrameDaLinha('42 02 00 03 00').codigoFreeze, 'P0300');
+    assert.equal(ctx.extrairFreezeFrameDaLinha('42 0C 00 1A F8').rpm, '1726 rpm');
+    assert.equal(ctx.extrairFreezeFrameDaLinha('42 05 00 7B').tempMotor, '83 °C');
+    assert.equal(ctx.extrairFreezeFrameDaLinha('42 0D 00 3C').velocidade, '60 km/h');
+    assert.equal(ctx.extrairFreezeFrameDaLinha('41 0C 1A F8'), null);
+});
