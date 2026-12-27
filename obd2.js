@@ -2373,6 +2373,10 @@ function gerarHtmlErroTorque(codigo) {
         const rep = typeof reparo === 'object' ? `${reparo.difficulty || ''} ${reparo.estimated_hours ? '(' + reparo.estimated_hours + 'h)' : ''}` : reparo;
         if (String(rep).trim()) html += `<div style="margin-top:4px; font-size:10px; color:#94a3b8;"><strong style="color:var(--success);">Reparo:</strong> ${escapeHtml(rep)}</div>`;
     }
+    if (pt && Array.isArray(pt.pecas) && pt.pecas.length && typeof botoesAfiliadosHtml === 'function') {
+        html += `<div style="margin-top:10px; font-size:10px; color:#94a3b8;"><strong style="color:var(--accent);">Peças relacionadas:</strong> ${escapeHtml(pt.pecas.join(', '))}</div>`;
+        html += botoesAfiliadosHtml(pt.pecas[0], true);
+    }
     html += `</div>`;
     return html;
 }

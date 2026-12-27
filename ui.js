@@ -3103,8 +3103,7 @@ function renderizarCatalogoInteligente() {
             badgeUrgencia = '<span style="background:var(--warning); color:#000; font-size:7px; font-weight:900; padding:2px 5px; border-radius:3px; margin-left:6px;">PRÓXIMO</span>';
         }
 
-        const queryML = encodeURIComponent(`${peca.nome} ${marca} ${modelo}`);
-        const urlML = `https://lista.mercadolivre.com.br/${queryML}`;
+        const urlML = (typeof linkAfiliado === 'function') ? linkAfiliado(peca.nome, 'mercadoLivre') : '#';
         const kmLabel = status.semHistorico ? 'Sem histórico registrado — registre a última troca para acompanhar'
             : peca.vidaUtilKm > 0 ? (status.kmRestante > 0 ? `Trocar em ~${status.kmRestante.toLocaleString('pt-BR')} km` : 'Troca atrasada!') : (peca.vidaUtilMeses ? `Vida útil: ${peca.vidaUtilMeses} meses` : '');
 
@@ -3119,7 +3118,7 @@ function renderizarCatalogoInteligente() {
                     <span style="display:block; font-size:10px; color:${status.vencida ? 'var(--danger)' : status.proxima ? 'var(--warning)' : '#94a3b8'}; margin-top:2px;">${kmLabel}</span>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center;">
-                    <a href="${urlML}" target="_blank" rel="noopener noreferrer" class="btn-main" style="width:auto; padding:8px 10px; font-size:9px; text-decoration:none; display:inline-block;">VER PREÇO</a>
+                    <a href="${urlML}" target="_blank" rel="sponsored noopener noreferrer" class="btn-main" style="width:auto; padding:8px 10px; font-size:9px; text-decoration:none; display:inline-block;">VER PREÇO</a>
                     <button class="btn-main" data-peca="${escapeHtml(peca.nome)}" data-prioridade="${escapeHtml(peca.prioridade || 'Média')}" ${jaNaLista ? 'disabled style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(34,197,94,0.1);color:var(--success);border:1px solid var(--success);opacity:0.5;cursor:default;"' : 'style="width:32px;height:32px;padding:0;font-size:14px;background:rgba(0,242,255,0.1);color:var(--accent);border:1px solid var(--accent);" onclick="adicionarPecaComPreco(this.dataset.peca, this.dataset.prioridade)"'}>
                         ${jaNaLista ? '<i class="fas fa-check"></i>' : '+'}
                     </button>
@@ -3206,6 +3205,7 @@ function renderizarPlanoNecessidades() {
                     <div style="width:${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : 0}%; background:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; height:100%;"></div>
                 </div>
                 ${Number(item.preco) > 0 ? `<div style="font-size:11px; color:var(--success); margin-top:6px; font-weight:700;">R$ ${Number(item.preco).toFixed(2).replace('.', ',')}</div>` : `<div style="font-size:10px; color:#475569; margin-top:6px; cursor:pointer;" onclick="editarPrecoPeca(${index})">+ Adicionar preço</div>`}
+                ${(typeof botoesAfiliadosHtml === 'function') ? botoesAfiliadosHtml(item.nome, true) : ''}
             </div>
         `;
     });
