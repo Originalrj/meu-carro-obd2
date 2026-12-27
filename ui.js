@@ -1349,8 +1349,7 @@ function renderizarDadosGlobais() {
     popularSelectorVeiculos();
 
     try {
-        const odoEl = document.getElementById("txt-odometro");
-        if (odoEl) odoEl.innerHTML = km.toLocaleString() + ' <span style="font-size:0.9rem;color:#aaa;">KM</span><button onclick="editarOdometro()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:50%;width:28px;height:28px;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;margin-left:6px;vertical-align:middle;" title="Atualizar odometro"><i class="fas fa-pen"></i></button>';
+        renderizarOdometro();
         document.getElementById("lbl-veiculo-ano").innerText = `Ano: ${ano}`;
     } catch(e) {
     }
@@ -1473,12 +1472,26 @@ function atualizarKmVeiculo(kmNovo, fonte) {
     const veiculos = getVeiculos();
     const idx = getIdxAtivo();
     if (veiculos[idx]) { veiculos[idx].km = km; salvarVeiculos(veiculos); }
-    try { localStorage.setItem("car_km", String(km)); } catch (e) {}
+    try { localStorage.setItem("car_km", String(km)); localStorage.setItem(chaveV("km_atualizado_em"), String(Date.now())); } catch (e) {}
     marcarDadosAlterados();
     if (typeof AGXLogger !== 'undefined') AGXLogger.log('KM_ATUALIZADO', `${atual} -> ${km} (${fonte || 'manual'})`);
-    const odo = document.getElementById('txt-odometro');
-    if (odo) odo.firstChild.textContent = km.toLocaleString('pt-BR') + ' ';
+    renderizarOdometro();
     return true;
+}
+function renderizarOdometro() {
+    const odo = document.getElementById('txt-odometro');
+    if (!odo) return;
+    const km = getKmAtual();
+    odo.textContent = km > 0 ? km.toLocaleString('pt-BR') + ' km' : '-- km';
+    const quando = document.getElementById('txt-odometro-quando');
+    if (quando) {
+        let ts = 0;
+        try { ts = parseInt(localStorage.getItem(chaveV("km_atualizado_em"))) || 0; } catch (e) {}
+        if (!ts) { quando.textContent = km > 0 ? 'Toque em Atualizar KM quando abastecer ou fizer manutenção' : 'Informe o KM do painel para ativar os lembretes'; return; }
+        const dias = Math.floor((Date.now() - ts) / 86400000);
+        quando.textContent = dias <= 0 ? 'Atualizado hoje' : dias === 1 ? 'Atualizado ontem' : `Atualizado há ${dias} dias` + (dias >= 30 ? ' — os prazos podem estar atrasados' : '');
+        quando.style.color = dias >= 30 ? 'var(--warning)' : '#64748b';
+    }
 }
 function getKmAtual() {
     const v = getVeiculoAtivo();
