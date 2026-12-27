@@ -1188,6 +1188,14 @@ async function onModeloChange() {
         } catch { continue; }
     }
 
+    if (dados && dados.Valor) {
+        window.__fipeAtual = {
+            valor: dados.Valor, codigo: dados.CodigoFipe || '',
+            mesReferencia: dados.MesReferencia || '',
+            marcaCodigo: brand.codigo, modeloCodigo: modeloCode,
+            anoCodigoFipe: (codigosAno[0] || ''), consultadoEm: new Date().toISOString()
+        };
+    }
     if (dados && dados.Combustivel) aplicarCombustivelFipe(dados.Combustivel);
 
     if (fipeInfo && dados && dados.Valor) {
@@ -1350,6 +1358,7 @@ function renderizarDadosGlobais() {
 
     try {
         renderizarOdometro();
+        renderizarFipePerfil();
         document.getElementById("lbl-veiculo-ano").innerText = `Ano: ${ano}`;
     } catch(e) {
     }
@@ -2130,6 +2139,53 @@ function editarRegistroManutencao(index) {
     openMaintModal();
 }
 
+function renderizarFipePerfil() {
+    const el = document.getElementById('fipe-perfil-card');
+    if (!el) return;
+    const v = getVeiculoAtivo();
+    if (!v) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const f = v.fipe;
+    if (!f || !f.valor) {
+        el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div><div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div>
+            <div style="font-size:12px;color:#cbd5e1;">Ainda não consultado para este veículo.</div></div>
+            <button onclick="editarVeiculoAtivo()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;">Consultar</button></div>`;
+        return;
+    }
+    const quando = f.consultadoEm ? new Date(f.consultadoEm).toLocaleDateString('pt-BR') : '';
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+            <div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;"><i class="fas fa-tag"></i> Valor FIPE ${f.mesReferencia ? '· ' + escapeHtml(f.mesReferencia) : ''}</div>
+            <div style="font-size:1.35rem;font-weight:800;color:var(--success);">${escapeHtml(f.valor)}</div>
+            <div style="font-size:9px;color:#64748b;">${f.codigo ? 'Código FIPE ' + escapeHtml(f.codigo) + ' · ' : ''}consultado em ${quando}. Valor de referência nacional, não é preço de venda.</div>
+        </div>
+        <button onclick="atualizarFipePerfil()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;"><i class="fas fa-sync-alt"></i> Atualizar</button>
+    </div>`;
+}
+async function atualizarFipePerfil() {
+    const v = getVeiculoAtivo();
+    if (!v || !v.fipe || !v.fipe.marcaCodigo) { editarVeiculoAtivo(); return; }
+    try {
+        const resp = await fetchComTimeout(`${API_FIPE_V1}/${v.fipe.marcaCodigo}/modelos/${v.fipe.modeloCodigo}/anos/${v.fipe.anoCodigoFipe}`);
+        if (!resp.ok) throw new Error('fipe');
+        const dados = await resp.json();
+        if (!dados || !dados.Valor) throw new Error('fipe');
+        const vehicles = getVeiculos();
+        const idx = vehicles.findIndex(x => x.id === v.id);
+        if (idx >= 0) {
+            vehicles[idx].fipe = Object.assign({}, v.fipe, {
+                valor: dados.Valor, codigo: dados.CodigoFipe || v.fipe.codigo,
+                mesReferencia: dados.MesReferencia || '', consultadoEm: new Date().toISOString()
+            });
+            salvarVeiculos(vehicles);
+        }
+        renderizarFipePerfil();
+        showToast('Valor FIPE atualizado.', 'success');
+    } catch (e) {
+        showToast('Não consegui atualizar a FIPE agora. Verifique a internet.', 'error');
+    }
+}
 function salvarPerfil() {
     marcarDadosAlterados();
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Salvou perfil');
@@ -2176,6 +2232,7 @@ function salvarPerfil() {
     const vehicles = getVeiculos();
     const existenteIdx = editandoVeiculoId ? vehicles.findIndex(v => v.id === editandoVeiculoId) : -1;
     const existente = existenteIdx >= 0 ? vehicles[existenteIdx] : null;
+    veiculoData.fipe = window.__fipeAtual || (existente ? existente.fipe : null) || null;
 
     if (existente) {
         veiculoData.id = existente.id;
