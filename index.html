@@ -214,6 +214,7 @@
                 <div id="diag-consumo"></div>
                 <div id="diag-cilindros" style="margin-top:15px; border-top:1px solid rgba(255,255,255,0.1); padding-top:15px;"></div>
                 <div id="diag-comparativo" style="margin-top:15px; border-top:1px solid rgba(255,255,255,0.1); padding-top:15px;"></div>
+                <button onclick="compartilharRelatorioMecanico()" class="btn-main" style="width:100%;margin-top:15px;"><i class="fas fa-share-alt"></i> Enviar relatório ao mecânico</button>
                 <div id="diag-testes-guiados" style="margin-top:15px;"></div>
                 <div id="diag-verificacoes" style="margin-top:15px;"></div>
                 <div id="diag-copiloto" style="margin-top:15px; border-top:1px solid rgba(255,255,255,0.1); padding-top:15px;"></div>
@@ -288,6 +289,9 @@
                 </div>
             </div>
 
+            <div id="perfil-documentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+            <div id="perfil-custo" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+            <div id="perfil-saude-tendencia" class="glass-card" style="margin-top:10px; padding:14px;"></div>
             <div id="fipe-perfil-card" class="glass-card" style="margin-top:10px; padding:14px;"><div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div><div style="font-size:12px;color:#cbd5e1;">Carregando…</div></div>
 
             <!-- BOTÃO ADICIONAR / FECHAR -->
@@ -559,6 +563,7 @@
 <script src="aplicacoes.js"></script>
 <script src="verificacoes.js"></script>
 <script src="testes-guiados.js"></script>
+<script src="extras.js"></script>
 <script src="anomaly-db.js"></script>
 <script src="obd2.js"></script>
 <script src="ui.js"></script>

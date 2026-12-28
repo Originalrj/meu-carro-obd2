@@ -4259,6 +4259,7 @@ function gerarRelatorioCopilotoTexto() {
 function renderizarCopilotoLocal() {
     if (typeof renderizarVerificacoes === 'function') renderizarVerificacoes();
     if (typeof renderizarTestesGuiados === 'function') renderizarTestesGuiados();
+    if (typeof registrarSnapshotSaude === 'function') registrarSnapshotSaude();
     const el = document.getElementById('diag-copiloto');
     if (!el) return;
     // Nao reconstruir o formulario enquanto o usuario digita: a re-renderizacao
