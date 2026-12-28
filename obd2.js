@@ -902,7 +902,7 @@ function analyzeSensorDiagnostics() {
     // CRUZAMENTO 6: IAT vs Temperatura Ambiente
     // ============================================================
     if (iat !== null && tempAmb !== null) {
-        const diffIatAmb = iat - tempAmb;
+        const diffIatAmb = (iat !== null && tempAmb !== null) ? iat - tempAmb : null;
         let iatNivel = 'ok';
         let iatIcon = '✅';
         let iatStatus = '';
@@ -1094,7 +1094,7 @@ function renderizarTudo() {
     // Diagnóstico/qualidade/análise são pesados (reconstroem HTML) → cadência menor.
     if (t0 - _lastRenderDiag >= 1000) {
         _lastRenderDiag = t0;
-        try { renderizarDiagnostico(); } catch (e) { AGXLogger.error('render.diag', e.message); }
+        try { renderizarDiagnostico(); } catch (e) { AGXLogger.error('render.diag', e.message + ' @ ' + String(e.stack || '').split('\n')[1]); }
     }
     if (t0 - _lastRenderQual >= 3000) {
         _lastRenderQual = t0;
@@ -4962,6 +4962,7 @@ function capturarBaselineCombustivel() {
         consumo: _snapVal('consumoRealLh', 2),
         nivelO2: _snapVal('nivelO2', 3),
         pressaoMAP: _snapVal('pressaoMAP', 0),
+        pontoIgnicao: _snapVal('pontoIgnicao', 1),
         timestamp: Date.now()
     };
 }
@@ -4978,7 +4979,8 @@ function analisarQualidadeCombustivel() {
         fuelTrimLTFT: _snapVal('fuelTrimLTFT', 2),
         consumo: _snapVal('consumoRealLh', 2),
         nivelO2: _snapVal('nivelO2', 3),
-        pressaoMAP: _snapVal('pressaoMAP', 0)
+        pressaoMAP: _snapVal('pressaoMAP', 0),
+        pontoIgnicao: _snapVal('pontoIgnicao', 1)
     };
     const delta = (chave) => (Number.isFinite(atual[chave]) && Number.isFinite(B[chave]))
         ? Math.abs(atual[chave] - B[chave]) : null;
@@ -4987,6 +4989,7 @@ function analisarQualidadeCombustivel() {
     const deltaConsumo = delta('consumo');
     const deltaO2 = delta('nivelO2');
     const deltaMAP = delta('pressaoMAP');
+    const deltaPonto = delta('pontoIgnicao');
 
     // Sem pelo menos duas métricas comparáveis, não há índice: ausência de
     // sensor não pode virar "100, boa qualidade" nem NaN virar "muito ruim".
@@ -4994,7 +4997,8 @@ function analisarQualidadeCombustivel() {
         { delta: deltaSTFT, peso: 0.35, fator: 10 },
         { delta: deltaLTFT, peso: 0.30, fator: 8 },
         { delta: deltaO2, peso: 0.20, fator: 150 },
-        { delta: deltaConsumo, peso: 0.15, fator: 15 }
+        { delta: deltaConsumo, peso: 0.10, fator: 15 },
+        { delta: deltaPonto, peso: 0.15, fator: 6 }
     ].filter(m => m.delta !== null);
     if (metricas.length < 2) return null;
 
@@ -5022,6 +5026,9 @@ function analisarQualidadeCombustivel() {
     } else {
         diagnostico = 'Desvio muito grande após o abastecimento. Evite esse posto e, se houver falhas, procure uma oficina.';
         nivel = 'critico';
+    }
+    if (deltaPonto !== null && deltaPonto >= 5) {
+        diagnostico += ' Ponto de ignição recuou após o abastecimento — sinal típico de baixa octanagem.';
     }
     if (oscilacaoO2 !== null && oscilacaoO2 < 3) {
         diagnostico += ' Sensor O₂ com oscilação baixa no período.';

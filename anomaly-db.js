@@ -186,6 +186,11 @@ function detectarAnomalias() {
             if (suporteMap[def.id] && typeof pidSupport !== 'undefined' && pidSupport[def.id] === false) continue;
         }
 
+        // Contexto: com motor desligado, MAP alto e trims parados sao normais;
+        // na partida, a tensao cai legitimamente. Nao virar anomalia.
+        const _rpmCtx = (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null;
+        if ((_rpmCtx === null || _rpmCtx <= 0) && ['pressaoMAP','fuelTrimSTFT','fuelTrimLTFT','pontoIgnicao','nivelO2'].includes(def.id)) continue;
+        if (def.id === 'tensaoBateria' && _rpmCtx !== null && _rpmCtx > 0 && _rpmCtx < 500) continue;
         const valor = (typeof getSensorValue === 'function') ? getSensorValue(def.id) : leiturasOBD[def.id];
         if (valor === null || valor === undefined || Number.isNaN(valor)) continue;
         const sev = avaliarSeveridadeSensor(def, valor);
