@@ -1460,7 +1460,7 @@ async function preencherPerfil(marca, modelo, ano) {
         await onAnoChange('inp-prof');
         if (modelo) {
             const modelOpts = Array.from(modSelect.options);
-            const match = modelOpts.find(o => o.text.toLowerCase() === modelo.toLowerCase());
+            const match = modelOpts.find(o => o.text.toLowerCase() === modelo.toLowerCase()) || modelOpts.find(o => o.text.toLowerCase().includes(modelo.toLowerCase().split(' ')[0]) && modelo.toLowerCase().includes(o.text.toLowerCase().split(' ')[0]));
             if (match) {
                 modSelect.value = match.value;
                 onModeloChange();
@@ -2186,7 +2186,7 @@ async function atualizarFipePerfil() {
         showToast('Não consegui atualizar a FIPE agora. Verifique a internet.', 'error');
     }
 }
-function salvarPerfil() {
+async function salvarPerfil() {
     marcarDadosAlterados();
     if (typeof AGXLogger !== 'undefined') AGXLogger.userAction('Salvou perfil');
     const kmInput = document.getElementById("inp-prof-km").value;
@@ -2232,6 +2232,9 @@ function salvarPerfil() {
     const vehicles = getVeiculos();
     const existenteIdx = editandoVeiculoId ? vehicles.findIndex(v => v.id === editandoVeiculoId) : -1;
     const existente = existenteIdx >= 0 ? vehicles[existenteIdx] : null;
+    if (!window.__fipeAtual && typeof onModeloChange === 'function') {
+        try { await onModeloChange(); } catch (e) {}
+    }
     veiculoData.fipe = window.__fipeAtual || (existente ? existente.fipe : null) || null;
 
     if (existente) {
