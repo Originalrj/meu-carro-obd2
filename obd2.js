@@ -4260,6 +4260,10 @@ function renderizarCopilotoLocal() {
     if (typeof renderizarVerificacoes === 'function') renderizarVerificacoes();
     const el = document.getElementById('diag-copiloto');
     if (!el) return;
+    // Nao reconstruir o formulario enquanto o usuario digita: a re-renderizacao
+    // periodica recriava os campos, derrubava o foco e fechava o teclado.
+    const ativo = document.activeElement;
+    if (ativo && el.contains(ativo) && ['INPUT','TEXTAREA','SELECT'].includes(ativo.tagName)) return;
     const ctx = gerarContextoIA();
     const r = interpretarContextoIA(ctx);
     const obs = ctx.observacoes || carregarObservacoesCopiloto();
