@@ -3522,19 +3522,9 @@ function renderizarMapaAbastecimentos() {
 }
 
 function centralizarMapa() {
-    if (!mapa) { inicializarMapa(); return; }
-    const comGeo = (typeof abastecimentos !== 'undefined') ? abastecimentos.filter(a => a.geo && a.geo.lat) : [];
-    if (comGeo.length === 0) {
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(pos => {
-                posicionarUsuario(pos.coords.latitude, pos.coords.longitude);
-                mapa.setView([pos.coords.latitude, pos.coords.longitude], 13);
-            }, () => mapa.setView([-23.55, -46.63], 12));
-        }
-        return;
-    }
-    const bounds = comGeo.map(a => [a.geo.lat, a.geo.lng]);
-    mapa.fitBounds(bounds, { padding: [40, 40] });
+    if (!mapa) { inicializarMapa(); }
+    // Centralizar em mim = GPS + postos dali, num toque so.
+    carregarPostosProximos(true);
 }
 
 // ==========================================
