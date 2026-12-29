@@ -2047,7 +2047,7 @@ function saveMaintRecord() {
     });
     if (removidos.length > 0) {
         localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
-        showToast(`${removidos.join(', ')} removido(s) do Checklist de Peças (já registrado na manutenção).`, "info");
+        showToast(`${removidos.join(', ')} removido(s) da Sacola (já registrado na manutenção).`, "info");
     }
 
     ['maint-sistema', 'maint-item', 'maint-marca', 'maint-oficina', 'maint-data', 'maint-km', 'maint-custo-peca', 'maint-custo-mao', 'maint-notas'].forEach(id => {
@@ -3125,22 +3125,19 @@ const DIAGNOSTICO_PECAS = {
     ]
 };
 
-let _precisaTrocarAberto = true;
-function alternarPrecisaTrocar() {
-    _precisaTrocarAberto = !_precisaTrocarAberto;
-    const c = document.getElementById('sacola-container');
-    const b = document.getElementById('btn-toggle-precisa');
-    if (c) c.style.display = _precisaTrocarAberto ? '' : 'none';
-    if (b) b.textContent = _precisaTrocarAberto ? 'Ocultar' : 'Mostrar';
-}
 function alternarSubAbaPecas(aba) {
-    // Tela unica de Pecas: "Precisa trocar" em cima, catalogo embaixo.
-    renderizarPlanoNecessidades();
-    renderizarCatalogoInteligente();
-    if (aba === 'sacola') {
-        const el = document.getElementById('sacola-container');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    const btnCatalogo = document.getElementById('btn-sub-catalogo');
+    const btnSacola = document.getElementById('btn-sub-sacola');
+    const containerCatalogo = document.getElementById('catalogo-container');
+    const containerSacola = document.getElementById('sacola-container');
+    if (btnCatalogo) btnCatalogo.classList.toggle('active', aba === 'catalogo');
+    if (btnSacola) btnSacola.classList.toggle('active', aba === 'sacola');
+    if (containerCatalogo) containerCatalogo.classList.toggle('hidden', aba !== 'catalogo');
+    if (containerSacola) containerSacola.classList.toggle('hidden', aba !== 'sacola');
+    if (aba === 'catalogo') renderizarCatalogoInteligente();
+    else renderizarPlanoNecessidades();
+    const qtdEl = document.getElementById('precisa-trocar-qtd');
+    if (qtdEl) qtdEl.textContent = listaNecessidades.length ? `(${listaNecessidades.length})` : '';
 }
 
 let buscaCatalogo = '';
@@ -3281,7 +3278,7 @@ function adicionarPecaComPreco(nome, prioridade) {
     const preco = Math.max(0, parseMoedaBR(precoStr) || 0);
     listaNecessidades.push({ nome, motivo: 'Seleção Manual', preco, prioridade, vidaUtilPct: 85 });
     localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
-    showToast(`${nome} adicionado ao Checklist de Peças!`, "success");
+    showToast(`${nome} adicionado à Sacola!`, "success");
     renderizarCatalogoInteligente();
     if (!document.getElementById('sacola-container').classList.contains('hidden')) renderizarPlanoNecessidades();
 }
@@ -3290,7 +3287,7 @@ function adicionarAosNecessarios(nome, motivo, preco = 0, prioridade = "Média",
     if (listaNecessidades.some(item => item.nome === nome)) return;
     listaNecessidades.push({ nome, motivo, preco, prioridade, vidaUtilPct });
     localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
-    showToast(`${nome} adicionado ao Checklist de Peças!`, "success");
+    showToast(`${nome} adicionado à Sacola!`, "success");
     if (!document.getElementById('sacola-container').classList.contains('hidden')) renderizarPlanoNecessidades();
 }
 
@@ -3310,13 +3307,13 @@ function renderizarPlanoNecessidades() {
     
     container.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
-            <div style="font-size:11px; font-weight:800; color:var(--accent); text-transform:uppercase;">Sua lista</div>
+            <div style="font-size:12px; font-weight:800; color:var(--accent); text-transform:uppercase;">Sacola de compras</div>
             <button class="btn-main" style="font-size:10px; padding:6px 12px;" onclick="adicionarPecaCustom()"><i class="fas fa-plus"></i> Adicionar Peça</button>
         </div>
     `;
 
     if (listaNecessidades.length === 0) {
-        container.innerHTML += '<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Nada precisando trocar agora.<br>Quando um item baixar de 20%, ele aparece aqui.</div>';
+        container.innerHTML += '<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Sacola vazia.<br>Itens vencidos ou abaixo de 20% entram aqui sozinhos.</div>';
         return;
     }
 

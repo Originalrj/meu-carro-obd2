@@ -231,16 +231,13 @@
 
         <!-- LOJA DE PEÇAS -->
         <div id="scr-shop" class="screen">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                <div style="font-size:13px; font-weight:800; color:#fff;">Precisa trocar <span id="precisa-trocar-qtd" style="color:var(--danger);"></span></div>
-                <button id="btn-toggle-precisa" onclick="alternarPrecisaTrocar()" style="background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; font-size:10px; font-weight:700; padding:6px 10px; border-radius:7px; cursor:pointer;">Ocultar</button>
+            <div class="inner-tabs" style="display: flex; gap: 10px; margin-bottom: 15px;">
+                <button class="tab-btn active" id="btn-sub-catalogo" onclick="alternarSubAbaPecas('catalogo')" style="flex: 1; padding: 10px; font-size: 12px;">Peças do meu carro</button>
+                <button class="tab-btn" id="btn-sub-sacola" onclick="alternarSubAbaPecas('sacola')" style="flex: 1; padding: 10px; font-size: 12px;"><i class="fas fa-basket-shopping"></i> Sacola <span id="precisa-trocar-qtd" style="color:var(--danger); font-weight:900;"></span></button>
             </div>
-            <div style="font-size:11px; color:#94a3b8; margin-bottom:12px;">Itens vencidos ou abaixo de 20% de vida útil entram aqui sozinhos.</div>
-            <div id="sacola-container"></div>
-            <div style="font-size:13px; font-weight:800; color:#fff; margin:22px 0 4px;">Todas as peças do seu carro</div>
-            <div style="font-size:11px; color:#94a3b8; margin-bottom:12px;">Vida útil, especificação e onde comprar — confira a variação antes de pedir.</div>
             <div id="catalogo-container" style="display: grid; grid-template-columns: 1fr; gap: 12px;"></div>
-</div>
+            <div id="sacola-container" class="hidden"></div>
+        </div>
 
         <!-- MAPA -->
         <div id="scr-mapa" class="screen">
