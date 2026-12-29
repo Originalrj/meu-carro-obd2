@@ -231,7 +231,10 @@
 
         <!-- LOJA DE PEÇAS -->
         <div id="scr-shop" class="screen">
-            <div style="font-size:13px; font-weight:800; color:#fff; margin-bottom:4px;">Precisa trocar</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <div style="font-size:13px; font-weight:800; color:#fff;">Precisa trocar <span id="precisa-trocar-qtd" style="color:var(--danger);"></span></div>
+                <button id="btn-toggle-precisa" onclick="alternarPrecisaTrocar()" style="background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; font-size:10px; font-weight:700; padding:6px 10px; border-radius:7px; cursor:pointer;">Ocultar</button>
+            </div>
             <div style="font-size:11px; color:#94a3b8; margin-bottom:12px;">Itens vencidos ou abaixo de 20% de vida útil entram aqui sozinhos.</div>
             <div id="sacola-container"></div>
             <div style="font-size:13px; font-weight:800; color:#fff; margin:22px 0 4px;">Todas as peças do seu carro</div>

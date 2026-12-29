@@ -3125,6 +3125,14 @@ const DIAGNOSTICO_PECAS = {
     ]
 };
 
+let _precisaTrocarAberto = true;
+function alternarPrecisaTrocar() {
+    _precisaTrocarAberto = !_precisaTrocarAberto;
+    const c = document.getElementById('sacola-container');
+    const b = document.getElementById('btn-toggle-precisa');
+    if (c) c.style.display = _precisaTrocarAberto ? '' : 'none';
+    if (b) b.textContent = _precisaTrocarAberto ? 'Ocultar' : 'Mostrar';
+}
 function alternarSubAbaPecas(aba) {
     // Tela unica de Pecas: "Precisa trocar" em cima, catalogo embaixo.
     renderizarPlanoNecessidades();
@@ -3295,6 +3303,8 @@ function obterCorPrioridade(prioridade) {
 
 // Renderiza o Plano de Aquisição com barras de progresso e criticidade
 function renderizarPlanoNecessidades() {
+    const qtdEl = document.getElementById('precisa-trocar-qtd');
+    if (qtdEl) qtdEl.textContent = listaNecessidades.length ? `(${listaNecessidades.length})` : '';
     const container = document.getElementById('sacola-container');
     if (!container) return;
     
