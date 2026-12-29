@@ -2674,8 +2674,8 @@ function parseObdResponse(response, pidCtx) {
             compativeis.forEach(codigoDTC => {
                 html += gerarHtmlErroTorque(codigoDTC);
                 if (codigoDTC.startsWith("P030")) {
-                    if (typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Bobina de Ignição', `Falha ${codigoDTC} Detectada`, 0, 'Crítica', 15);
-                    if (codigoDTC === "P0300" && typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Jogo de Velas de Ignição', 'Falha P0300 Detectada', 0, 'Crítica', 15);
+                    if (typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Bobina de Ignição', `Falha ${codigoDTC} Detectada — investigar antes de trocar`, 0, 'Crítica', null);
+                    if (codigoDTC === "P0300" && typeof adicionarAosNecessarios === 'function') adicionarAosNecessarios('Jogo de Velas de Ignição', 'Falha P0300 Detectada — investigar antes de trocar', 0, 'Crítica', null);
                 }
             });
 

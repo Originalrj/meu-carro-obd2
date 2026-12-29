@@ -3335,7 +3335,7 @@ function renderizarPlanoNecessidades() {
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
                     <span style="font-size:9px; color:#64748b;">Vida útil restante:</span>
-                    <span style="font-size:10px; color:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; font-weight:bold;">${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : '--'}%</span>
+                    <span style="font-size:10px; color:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; font-weight:bold;">${item.vidaUtilPct === null || item.vidaUtilPct === undefined ? 'não é desgaste — é falha detectada' : Math.min(100, Math.max(0, Number(item.vidaUtilPct))) + '%'}</span>
                 </div>
                 <div style="width:100%; background:#1e293b; height:6px; border-radius:3px; overflow:hidden; margin-top:4px;">
                     <div style="width:${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : 0}%; background:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; height:100%;"></div>
