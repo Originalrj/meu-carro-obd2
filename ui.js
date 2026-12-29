@@ -3199,6 +3199,52 @@ function mudarSubCategoria(sub) {
     renderizarCatalogoInteligente();
 }
 
+
+// Nome canonico: manutencao e catalogo usam nomes diferentes para a mesma
+// peca ("Oleo do Motor com Filtro" x "Filtro de Oleo"). Sem isto, o
+// historico nao casa e a peca aparece "sem historico".
+const ALIASES_PECA = {
+    'filtro de oleo': ['oleo do motor com filtro', 'oleo de motor', 'oleo do motor'],
+    'oleo de motor (viscosidade do manual)': ['oleo do motor com filtro', 'oleo do motor', 'oleo de motor'],
+    'filtro de cabine (ar cond.)': ['filtro de cabine (ar-condicionado)', 'filtro de cabine'],
+    'fluido de freio dot4': ['fluido de freio'],
+    'disco de freio dianteiro (par)': ['disco de freio (par)', 'disco de freio'],
+    'kit correia dentada e tensor': ['correia dentada', 'tensor da correia'],
+    'bomba de agua / radiador': ["bomba d'agua", 'bomba dagua', 'bomba de agua'],
+    'amortecedor dianteiro (par)': ['amortecedores', 'amortecedor'],
+    'amortecedor traseiro (par)': ['amortecedores', 'amortecedor'],
+    'bateria automotiva': ['bateria']
+};
+function _normNomePeca(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+}
+function mapaUltimaManutencao() {
+    const mapa = {};
+    const registrar = (nome, km) => { if (nome && km) mapa[nome] = Math.max(mapa[nome] || 0, km); };
+    if (typeof registrosManutencao !== 'undefined') {
+        registrosManutencao.forEach(r => {
+            if (!r.item || !r.km) return;
+            registrar(r.item, r.km);
+            const norm = _normNomePeca(r.item);
+            Object.entries(ALIASES_PECA).forEach(([peca, aliases]) => {
+                if (norm === peca || aliases.includes(norm)) {
+                    // registra sob todos os nomes conhecidos da mesma peca
+                    Object.values(BANCO_PECAS).forEach(cat => Object.values(cat.subs).flat().forEach(p => {
+                        if (_normNomePeca(p.nome) === peca) registrar(p.nome, r.km);
+                    }));
+                    registrar(r.item, r.km);
+                }
+            });
+            // Casamento parcial seguro: registro contem o nome da peca ou vice-versa
+            Object.values(BANCO_PECAS).forEach(cat => Object.values(cat.subs).flat().forEach(p => {
+                const np = _normNomePeca(p.nome);
+                if (np.length > 6 && (norm.includes(np) || np.includes(norm))) registrar(p.nome, r.km);
+            }));
+        });
+    }
+    return mapa;
+}
+
 function calcularStatusPeca(peca, kmAtual, kmLastMaintenance) {
     if (peca.vidaUtilKm <= 0) return { pct: 100, kmRestante: Infinity, vencida: false, proxima: false, semHistorico: false };
     // Sem registro NÃO é "vencida desde 0 km": é histórico desconhecido.
@@ -3227,12 +3273,7 @@ function renderizarCatalogoInteligente() {
     const subKeys = Object.keys(catData.subs);
     const subAtiva = subCategoriaAtual || subKeys[0];
 
-    const kmLastMaintenance = {};
-    if (typeof registrosManutencao !== 'undefined') {
-        registrosManutencao.forEach(r => {
-            if (r.item && r.km) kmLastMaintenance[r.item] = Math.max(kmLastMaintenance[r.item] || 0, r.km);
-        });
-    }
+    const kmLastMaintenance = mapaUltimaManutencao();
 
     let html = (typeof blocoManualHtml === 'function') ? blocoManualHtml(v) : '';
     html += `
@@ -3438,12 +3479,7 @@ function removerDosNecessarios(index) {
 
 function verificarPecasVencidas() {
     const kmAtual = getKmAtual();
-    const kmLastMaintenance = {};
-    if (typeof registrosManutencao !== 'undefined') {
-        registrosManutencao.forEach(r => {
-            if (r.item && r.km) kmLastMaintenance[r.item] = Math.max(kmLastMaintenance[r.item] || 0, r.km);
-        });
-    }
+    const kmLastMaintenance = mapaUltimaManutencao();
     const vencidas = [];
     const proximas = [];
     Object.values(BANCO_PECAS).forEach(cat => {
