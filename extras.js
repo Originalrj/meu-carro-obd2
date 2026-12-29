@@ -125,3 +125,66 @@ function renderizarExtrasPerfil() {
     renderizarCustoTotal();
     renderizarTendenciaSaude();
 }
+
+// --- Modo compra de usado: inspecao rapida sem contaminar o historico ---
+const INSPECAO_MANUAL = [
+    'Partida a frio sem fumaça azul/branca densa',
+    'Óleo sem aspecto de café com leite (água no óleo)',
+    'Fluido de arrefecimento limpo, sem óleo boiando',
+    'Sem vazamento visível embaixo do motor/câmbio',
+    'Marcha lenta estável, sem trepidação',
+    'Ar-condicionado gelando',
+    'Todos os vidros/travas/retrovisores elétricos funcionando',
+    'Pneus com desgaste parelho (desgaste irregular = alinhamento/suspensão)',
+    'Freio firme, sem puxar para o lado',
+    'Documentos conferidos (renavam, multas, alienação)'
+];
+function abrirInspecaoCompra() {
+    const antigos = document.getElementById('modal-inspecao');
+    if (antigos) antigos.remove();
+    const g = (id) => (typeof getSensorValue === 'function') ? getSensorValue(id) : null;
+    const itens = [];
+    const qtd = g('qtdDTCs'), mil = g('statusMIL');
+    if (qtd !== null) itens.push({ ok: qtd === 0, txt: qtd === 0 ? 'Nenhum código de falha confirmado' : qtd + ' código(s) de falha confirmado(s)' });
+    if (mil !== null) itens.push({ ok: !mil, txt: mil ? 'Luz da injeção (MIL) acesa' : 'Luz da injeção apagada' });
+    const dist = g('distDesdeDTC');
+    if (dist !== null) itens.push({ ok: dist >= 300, txt: dist < 100 ? `Códigos apagados há só ${dist} km — possível maquiagem, desconfie` : `Última limpeza de códigos há ${dist.toLocaleString('pt-BR')} km` });
+    const r = window.__readiness;
+    if (r && r.total) itens.push({ ok: r.incompletos === 0, txt: r.incompletos === 0 ? 'Autotestes da ECU completos' : `${r.incompletos} autoteste(s) incompleto(s) — carro pode ter tido código apagado recentemente` });
+    const tensao = g('tensaoBateria');
+    if (tensao !== null) itens.push({ ok: tensao >= 13.2, txt: `Tensão com motor ligado: ${tensao.toFixed(1)}V` + (tensao < 13.2 ? ' — carga fraca, testar alternador/bateria' : '') });
+    const temp = g('tempMotor');
+    if (temp !== null) itens.push({ ok: temp <= 105, txt: `Temperatura do motor: ${temp.toFixed(0)}°C` });
+    const stft = g('fuelTrimSTFT'), ltft = g('fuelTrimLTFT');
+    if (stft !== null || ltft !== null) {
+        const soma = (stft || 0) + (ltft || 0);
+        itens.push({ ok: Math.abs(soma) <= 15, txt: `Correção de combustível (STFT+LTFT): ${soma.toFixed(0)}%` + (Math.abs(soma) > 15 ? ' — mistura fora do normal, investigar' : '') });
+    }
+    if (!itens.length) itens.push({ ok: null, txt: 'Sem leituras ainda: conecte o scanner neste carro e rode o scanner completo antes de inspecionar.' });
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay'; modal.id = 'modal-inspecao';
+    modal.innerHTML = `<div class="modal-content glass-card" style="max-width:440px; max-height:88vh; overflow-y:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:15px;">Inspeção para compra</strong>
+            <button onclick="document.getElementById('modal-inspecao').remove()" style="background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer;">✕</button>
+        </div>
+        <p style="font-size:11px; color:#94a3b8;">Triagem com scanner genérico (motor/emissões). Não lê ABS, airbag nem câmbio — para fechar negócio, vistoria de oficina continua valendo.</p>
+        <div style="font-size:11px; font-weight:800; color:var(--accent); text-transform:uppercase; margin:12px 0 6px;">O que o scanner diz</div>
+        ${itens.map(i => `<div style="font-size:12px; padding:7px 10px; margin-bottom:6px; border-radius:8px; background:rgba(255,255,255,0.03); border-left:3px solid ${i.ok === null ? '#64748b' : i.ok ? 'var(--success)' : 'var(--danger)'};">${i.ok === null ? 'ℹ️' : i.ok ? '✅' : '⚠️'} ${escapeHtml(i.txt)}</div>`).join('')}
+        <div style="font-size:11px; font-weight:800; color:var(--accent); text-transform:uppercase; margin:14px 0 6px;">Confira com os olhos</div>
+        ${INSPECAO_MANUAL.map((t, i) => `<label style="display:flex; gap:8px; font-size:12px; padding:6px 0; align-items:flex-start;"><input type="checkbox" class="insp-check" data-txt="${escapeHtml(t)}" style="margin-top:2px;"> ${escapeHtml(t)}</label>`).join('')}
+        <button class="btn-main" style="width:100%; margin-top:14px;" onclick="compartilharInspecao()">Compartilhar inspeção</button>
+    </div>`;
+    document.body.appendChild(modal);
+    window.__inspecaoItens = itens;
+}
+async function compartilharInspecao() {
+    const linhas = ['INSPEÇÃO PARA COMPRA — AutoGestao X', new Date().toLocaleString('pt-BR'), '', 'Scanner:'];
+    (window.__inspecaoItens || []).forEach(i => linhas.push((i.ok === null ? 'ℹ️ ' : i.ok ? '✅ ' : '⚠️ ') + i.txt));
+    linhas.push('', 'Conferência visual:');
+    document.querySelectorAll('.insp-check').forEach(c => linhas.push((c.checked ? '✅ ' : '⬜ ') + c.dataset.txt));
+    linhas.push('', 'Triagem por scanner OBD genérico; não substitui vistoria de oficina.');
+    const texto = linhas.join('\n');
+    if (navigator.share) { try { await navigator.share({ title: 'Inspeção para compra', text: texto }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(texto); showToast('Inspeção copiada.', 'success'); } catch (e) {}
+}
