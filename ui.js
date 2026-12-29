@@ -1555,7 +1555,7 @@ function renderizarSaudeVeiculo() {
     CATALOGO_MANUTENCAO.forEach(catalogo => {
         // Acha o registro mais recente do usuário para esse item
         const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
-        const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
+        const ultimoRegistro = registrosDoItem.sort((a, b) => (b.km || 0) - (a.km || 0))[0];
 
         const card = document.createElement('div');
         card.className = 'glass-card';
@@ -1928,7 +1928,7 @@ function renderizarAlertasManutencao() {
 
     CATALOGO_MANUTENCAO.forEach(catalogo => {
         const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
-        const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
+        const ultimoRegistro = registrosDoItem.sort((a, b) => (b.km || 0) - (a.km || 0))[0];
 
         if (!ultimoRegistro) return;
 
@@ -1950,7 +1950,7 @@ function renderizarAlertasManutencao() {
             if (!listaNecessidades.some(item => item.nome === catalogo.nome)) {
                 listaNecessidades.push({
                     nome: catalogo.nome,
-                    motivo: pct <= 0 ? 'Troca vencida' : `Vida útil em ${pct.toFixed(0)}%`,
+                    motivo: (pct <= 0 ? 'Troca vencida' : `Vida útil em ${pct.toFixed(0)}%`) + ` · última troca aos ${(ultimoRegistro.km || 0).toLocaleString('pt-BR')} km, rodou ${(kmAtual - (ultimoRegistro.km || 0)).toLocaleString('pt-BR')} km`,
                     preco: 0,
                     prioridade: pct <= 0 ? 'Crítica' : 'Alta',
                     vidaUtilPct: Math.max(0, Math.round(pct))
@@ -2717,7 +2717,7 @@ function exportarRelatorioPDF() {
         quebrarPaginaSeNecessario(22);
 
         const registrosDoItem = registrosManutencao.filter(r => registroDoCatalogo(r, catalogo));
-        const ultimoRegistro = registrosDoItem.sort((a, b) => new Date(b.data) - new Date(a.data))[0];
+        const ultimoRegistro = registrosDoItem.sort((a, b) => (b.km || 0) - (a.km || 0))[0];
 
         doc.setFontSize(9);
         doc.setFont(undefined, 'bold');
