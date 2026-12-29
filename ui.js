@@ -3176,8 +3176,8 @@ function alternarSubAbaPecas(aba) {
     const containerSacola = document.getElementById('sacola-container');
     if (btnCatalogo) btnCatalogo.classList.toggle('active', aba === 'catalogo');
     if (btnSacola) btnSacola.classList.toggle('active', aba === 'sacola');
-    if (containerCatalogo) containerCatalogo.classList.toggle('hidden', aba !== 'catalogo');
-    if (containerSacola) containerSacola.classList.toggle('hidden', aba !== 'sacola');
+    if (containerCatalogo) { containerCatalogo.classList.toggle('hidden', aba !== 'catalogo'); containerCatalogo.style.display = aba === 'catalogo' ? 'grid' : 'none'; }
+    if (containerSacola) { containerSacola.classList.toggle('hidden', aba !== 'sacola'); containerSacola.style.display = aba === 'sacola' ? 'block' : 'none'; }
     if (aba === 'catalogo') renderizarCatalogoInteligente();
     else renderizarPlanoNecessidades();
     const qtdEl = document.getElementById('precisa-trocar-qtd');
