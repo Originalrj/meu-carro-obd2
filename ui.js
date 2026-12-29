@@ -1945,6 +1945,19 @@ function renderizarAlertasManutencao() {
             pct = Math.min(pct, pctTempo);
         }
 
+        if (pct <= 20) {
+            // Abaixo de 20% (ou vencido): entra sozinho no Checklist de Pecas.
+            if (!listaNecessidades.some(item => item.nome === catalogo.nome)) {
+                listaNecessidades.push({
+                    nome: catalogo.nome,
+                    motivo: pct <= 0 ? 'Troca vencida' : `Vida útil em ${pct.toFixed(0)}%`,
+                    preco: 0,
+                    prioridade: pct <= 0 ? 'Crítica' : 'Alta',
+                    vidaUtilPct: Math.max(0, Math.round(pct))
+                });
+                localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
+            }
+        }
         if (pct <= 0) {
             alertas.push({ nome: catalogo.nome, tipo: 'critico', msg: 'VENCIDO', cor: 'var(--danger)' });
         } else if (pct <= 20) {
