@@ -54,6 +54,35 @@ function excluirDocumento(id) {
     _gravarExtras('documentos', _lerExtras('documentos', []).filter(d => d.id !== id));
     renderizarDocumentos();
 }
+// Calendario SP (publico, pelo final da placa): IPVA vence em janeiro,
+// dia conforme o final; licenciamento no fim do mes conforme o final.
+function adicionarPrazosPelaPlaca() {
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    const placa = (v && v.placa || '').replace(/[^A-Za-z0-9]/g, '');
+    const final = placa.slice(-1);
+    if (!/\d/.test(final)) { showToast('Cadastre a placa do veículo primeiro.', 'warning'); return; }
+    const diaIpva = { '1':12,'2':13,'3':14,'4':15,'5':16,'6':19,'7':20,'8':21,'9':22,'0':23 }[final];
+    const mesLic = { '1':7,'2':7,'3':8,'4':8,'5':9,'6':9,'7':10,'8':10,'9':11,'0':12 }[final];
+    const hoje = new Date();
+    const proxima = (mes, dia) => {
+        let ano = hoje.getFullYear();
+        let d = new Date(ano, mes - 1, dia);
+        if (d < hoje) d = new Date(ano + 1, mes - 1, dia);
+        return d.toISOString().slice(0, 10);
+    };
+    const ultimoDia = new Date(hoje.getFullYear(), mesLic, 0).getDate();
+    const docs = _lerExtras('documentos', []);
+    const porTipo = tipo => docs.findIndex(d => d.tipo === tipo);
+    const ipva = { id: 'ipva-auto', tipo: 'IPVA', vencimento: proxima(1, diaIpva) };
+    const lic = { id: 'lic-auto', tipo: 'Licenciamento', vencimento: proxima(mesLic, ultimoDia) };
+    [ipva, lic].forEach(novo => {
+        const i = porTipo(novo.tipo);
+        if (i >= 0) docs[i] = novo; else docs.push(novo);
+    });
+    _gravarExtras('documentos', docs);
+    renderizarDocumentos();
+    showToast('Prazos de SP adicionados pelo final da placa. Confira no Detran do seu estado.', 'success');
+}
 function renderizarDocumentos() {
     const el = document.getElementById('perfil-documentos');
     if (!el) return;
@@ -70,6 +99,7 @@ function renderizarDocumentos() {
     }).join('');
     el.innerHTML = `<div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;"><i class="fas fa-file-alt"></i> Documentos e prazos</div>
         ${linhas || '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px;">Nenhum prazo cadastrado. Adicione IPVA, licenciamento, seguro…</div>'}
+        <button onclick="adicionarPrazosPelaPlaca()" style="width:100%;margin-top:8px;background:rgba(0,242,255,0.08);border:1px solid rgba(0,242,255,0.3);color:var(--accent);border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">Preencher IPVA e licenciamento pelo final da placa (SP)</button>
         <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:10px;">
             <select id="doc-tipo" style="padding:8px;border-radius:8px;">${TIPOS_DOCUMENTO.map(t => `<option>${t}</option>`).join('')}</select>
             <input type="date" id="doc-data" style="padding:8px;border-radius:8px;">
