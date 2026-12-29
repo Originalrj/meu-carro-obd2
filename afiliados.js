@@ -89,6 +89,12 @@ function botoesAfiliadosHtml(nomePeca, compacto) {
     const lojas = Object.keys(AFILIADOS_CONFIG);
     const botoes = lojas.map(loja => {
         const cfg = AFILIADOS_CONFIG[loja];
+        // Loja sem codigo de afiliado: botao cinza, sem funcao (em breve).
+        if (!cfg.id) {
+            return `<span title="Em breve" style="background:#1e293b; color:#64748b; font-size:${compacto ? '9px' : '10px'}; font-weight:800;
+                padding:${compacto ? '7px 9px' : '9px 12px'}; border-radius:7px; display:inline-block; opacity:0.65; cursor:not-allowed;">
+                <i class="fas fa-shopping-cart"></i> ${cfg.rotulo} · em breve</span>`;
+        }
         return `<a href="${linkAfiliado(nomePeca, loja)}" target="_blank" rel="sponsored noopener noreferrer"
             style="background:${cfg.cor}; color:${cfg.texto}; font-size:${compacto ? '9px' : '10px'}; font-weight:800;
             padding:${compacto ? '7px 9px' : '9px 12px'}; border-radius:7px; text-decoration:none; display:inline-block;">
