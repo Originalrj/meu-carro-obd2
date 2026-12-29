@@ -3126,18 +3126,13 @@ const DIAGNOSTICO_PECAS = {
 };
 
 function alternarSubAbaPecas(aba) {
-    const btnCatalogo = document.getElementById('btn-sub-catalogo');
-    const btnSacola = document.getElementById('btn-sub-sacola');
-    const containerCatalogo = document.getElementById('catalogo-container');
-    const containerSacola = document.getElementById('sacola-container');
-    
-    if (btnCatalogo) btnCatalogo.classList.toggle('active', aba === 'catalogo');
-    if (btnSacola) btnSacola.classList.toggle('active', aba === 'sacola');
-    if (containerCatalogo) containerCatalogo.classList.toggle('hidden', aba !== 'catalogo');
-    if (containerSacola) containerSacola.classList.toggle('hidden', aba !== 'sacola');
-
-    if (aba === 'catalogo') renderizarCatalogoInteligente();
-    else if (aba === 'sacola') renderizarPlanoNecessidades();
+    // Tela unica de Pecas: "Precisa trocar" em cima, catalogo embaixo.
+    renderizarPlanoNecessidades();
+    renderizarCatalogoInteligente();
+    if (aba === 'sacola') {
+        const el = document.getElementById('sacola-container');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 }
 
 let buscaCatalogo = '';
@@ -3305,13 +3300,13 @@ function renderizarPlanoNecessidades() {
     
     container.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
-            <div style="font-size:12px; font-weight:800; color:var(--accent); text-transform:uppercase;">Checklist de Peças</div>
+            <div style="font-size:11px; font-weight:800; color:var(--accent); text-transform:uppercase;">Sua lista</div>
             <button class="btn-main" style="font-size:10px; padding:6px 12px;" onclick="adicionarPecaCustom()"><i class="fas fa-plus"></i> Adicionar Peça</button>
         </div>
     `;
 
     if (listaNecessidades.length === 0) {
-        container.innerHTML += '<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Nenhuma peça no checklist.<br>Adicione do catálogo ou crie uma personalizada.</div>';
+        container.innerHTML += '<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Nada precisando trocar agora.<br>Quando um item baixar de 20%, ele aparece aqui.</div>';
         return;
     }
 
