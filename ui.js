@@ -3940,7 +3940,7 @@ function desenharMarcadorPosto(p) {
 // Enquadra o mapa no usuário + postos (abastecimentos continuam no mapa,
 // mas não empurram o zoom para longe da região que o usuário quer ver).
 function ajustarVisaoMapa() {
-    if (!mapa) return;
+    if (!mapa || _postosAreaManual) return;
     const pts = [];
     if (marcadorUsuario) { const ll = marcadorUsuario.getLatLng(); pts.push([ll.lat, ll.lng]); }
     postosMarkers.forEach(m => { const ll = m.getLatLng(); pts.push([ll.lat, ll.lng]); });
@@ -4164,7 +4164,19 @@ function finalizarCarregamentoPostos(postos, chaveArea, el) {
 }
 
 // `forcar = true` ignora cache e refaz a consulta (botão / troca de raio).
+let _postosAreaManual = false;
+function buscarPostosNestaArea() {
+    if (!mapa) { inicializarMapa(); return; }
+    const c = mapa.getCenter();
+    const raioSel = document.getElementById('sel-raio-postos');
+    const raio = parseInt(raioSel && raioSel.value, 10) || 5000;
+    _postosAreaManual = true;
+    Promise.all([carregarPrecosANP(), identificarMunicipioANP(c.lat, c.lng)])
+        .then(() => { if (postosProximos.length) renderizarListaPostos(postosProximos); }).catch(() => {});
+    carregarPostosEmLocal(c.lat, c.lng, raio, document.getElementById('postos-info'), true);
+}
 function carregarPostosProximos(forcar) {
+    _postosAreaManual = false;
     if (postosCarregando && !forcar) return;
     const el = document.getElementById('postos-info');
     const raioSel = document.getElementById('sel-raio-postos');
