@@ -1240,26 +1240,31 @@ function atualizarPainelConsumo() {
     const elMedio = document.getElementById('val-consumo-medio');
     const elKmRest = document.getElementById('val-km-restantes');
     const vel = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
-    const consLh = (typeof getSensorValue === 'function') ? getSensorValue('consumoInstantaneo') : null;
+    let consLh = (typeof getSensorValue === 'function') ? getSensorValue('consumoInstantaneo') : null;
+    // Carro sem PID de fluxo (ex.: Gol): usa a estimativa por carga/rpm,
+    // marcada com ~ para nao passar por medicao.
+    const estimado = (consLh === null || consLh === undefined) && leiturasOBD.consumoEsperado > 0;
+    if (estimado) consLh = leiturasOBD.consumoEsperado;
     if (elInst) {
         if (vel !== null && consLh !== null && consLh > 0 && vel > 5) {
             const kmL = vel / consLh;
-            elInst.innerHTML = `${kmL.toFixed(1)} <small style="font-size:10px">km/L</small>`;
+            elInst.innerHTML = `${estimado ? '~' : ''}${kmL.toFixed(1)} <small style="font-size:10px">km/L</small>`;
         } else if (consLh !== null && consLh > 0) {
-            elInst.innerHTML = `${consLh.toFixed(1)} <small style="font-size:10px">L/h</small>`;
+            elInst.innerHTML = `${estimado ? '~' : ''}${consLh.toFixed(1)} <small style="font-size:10px">L/h</small>`;
         } else {
             elInst.innerHTML = `-- <small style="font-size:10px">km/L</small>`;
         }
     }
+    const kmLitroReal = calcularKmPorLitro();
+    const kmLitroUsado = kmLitroReal || (vel !== null && consLh > 0 && vel > 20 ? Math.min(25, Math.max(4, vel / consLh)) : null);
     if (elMedio) {
-        let kmLitro = calcularKmPorLitro();
-        elMedio.innerHTML = kmLitro ? `${kmLitro} <small style="font-size:10px">km/L</small>` : `-- <small style="font-size:10px">km/L</small>`;
+        elMedio.innerHTML = kmLitroUsado ? `${kmLitroReal ? '' : '~'}${Number(kmLitroUsado).toFixed(1)} <small style="font-size:10px">km/L</small>` : `-- <small style="font-size:10px">km/L</small>`;
     }
     if (elKmRest) {
         const tanqueCap = (typeof getTanqueCapacidade === 'function') ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
         const nivel = (typeof getSensorValue === 'function') ? getSensorValue('nivelCombustivel') : null;
         const litrosRestante = (nivel !== null) ? (nivel / 100) * tanqueCap : null;
-        let kmLitro = calcularKmPorLitro();
+        let kmLitro = kmLitroUsado;
         if (tanqueCap > 0 && litrosRestante !== null && litrosRestante > 0 && kmLitro > 0) {
             const kmRest = Math.round(litrosRestante * parseFloat(kmLitro));
             elKmRest.innerHTML = `${kmRest.toLocaleString()} <small style="font-size:10px">km</small>`;
