@@ -15,7 +15,7 @@
 // de que pode ganhar comissão sem custo extra para o usuário.
 // =============================================
 const AFILIADOS_CONFIG = {
-    mercadoLivre: { id: '', rotulo: 'Mercado Livre', cor: '#ffe600', texto: '#111' },
+    mercadoLivre: { id: '19253467', palavra: 'welbertyverssimo', rotulo: 'Mercado Livre', cor: '#ffe600', texto: '#111' },
     shopee:       { id: '', rotulo: 'Shopee',        cor: '#ee4d2d', texto: '#fff' },
     amazon:       { id: '', rotulo: 'Amazon',        cor: '#ff9900', texto: '#111' }
 };
@@ -52,7 +52,7 @@ function linkAfiliado(nomePeca, loja) {
     switch (loja) {
         case 'mercadoLivre':
             return `https://lista.mercadolivre.com.br/${encodeURIComponent(termo.replace(/\s+/g, '-'))}` +
-                (cfg.id ? `?matt_tool=${encodeURIComponent(cfg.id)}` : '');
+                (cfg.id ? `?matt_tool=${encodeURIComponent(cfg.id)}` + (cfg.palavra ? `&matt_word=${encodeURIComponent(cfg.palavra)}` : '') : '');
         case 'shopee':
             return `https://shopee.com.br/search?keyword=${q}` +
                 (cfg.id ? `&af_id=${encodeURIComponent(cfg.id)}` : '');
