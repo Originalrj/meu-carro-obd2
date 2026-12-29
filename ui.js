@@ -1359,6 +1359,7 @@ function renderizarDadosGlobais() {
     try {
         renderizarOdometro();
         renderizarFipePerfil();
+        if (typeof renderizarExtrasPerfil === 'function') renderizarExtrasPerfil();
         document.getElementById("lbl-veiculo-ano").innerText = `Ano: ${ano}`;
     } catch(e) {
     }
@@ -2163,7 +2164,7 @@ function renderizarFipePerfil() {
         el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
             <div><div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div>
             <div style="font-size:12px;color:#cbd5e1;">Ainda não consultado para este veículo.</div></div>
-            <button onclick="editarVeiculoAtivo()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;">Consultar</button></div>`;
+            <button onclick="consultarFipeDireto()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;">Consultar</button></div>`;
         return;
     }
     const quando = f.consultadoEm ? new Date(f.consultadoEm).toLocaleDateString('pt-BR') : '';
@@ -2175,6 +2176,49 @@ function renderizarFipePerfil() {
         </div>
         <button onclick="atualizarFipePerfil()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;"><i class="fas fa-sync-alt"></i> Atualizar</button>
     </div>`;
+}
+async function consultarFipeDireto() {
+    const v = getVeiculoAtivo();
+    if (!v) return;
+    if (v.fipe && v.fipe.marcaCodigo) { atualizarFipePerfil(); return; }
+    const brand = resolverMarca(v.marca || '');
+    if (!brand || !v.ano || !v.modelo) { editarVeiculoAtivo(); showToast('Confira marca, ano e modelo para consultar a FIPE.', 'warning'); return; }
+    showToast('Consultando FIPE...', 'info');
+    try {
+        const respAnos = await fetchComTimeout(`${API_FIPE_V2}/${brand.codigo}/years`);
+        const anos = await respAnos.json();
+        const codigosAno = anos.filter(a => String(a.code).startsWith(String(v.ano) + '-')).map(a => a.code);
+        const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const tokens = norm(v.modelo).split(/[^a-z0-9.]+/).filter(x => x.length > 1);
+        let melhor = null;
+        for (const anoCode of codigosAno) {
+            const respMod = await fetchComTimeout(`${API_FIPE_V2}/${brand.codigo}/years/${anoCode}/models`);
+            if (!respMod.ok) continue;
+            const modelos = await respMod.json();
+            modelos.forEach(m => {
+                const nome = norm(m.name);
+                const pontos = tokens.reduce((s, tok) => s + (nome.includes(tok) ? 1 : 0), 0);
+                if (!melhor || pontos > melhor.pontos) melhor = { pontos, modelo: m, anoCode };
+            });
+        }
+        if (!melhor || melhor.pontos < Math.min(2, tokens.length)) throw new Error('modelo nao encontrado');
+        const resp = await fetchComTimeout(`${API_FIPE_V1}/${brand.codigo}/modelos/${melhor.modelo.code}/anos/${melhor.anoCode}`);
+        const dados = await resp.json();
+        if (!dados || !dados.Valor) throw new Error('sem valor');
+        const vehicles = getVeiculos();
+        const idx = vehicles.findIndex(x => x.id === v.id);
+        if (idx >= 0) {
+            vehicles[idx].fipe = { valor: dados.Valor, codigo: dados.CodigoFipe || '', mesReferencia: dados.MesReferencia || '',
+                marcaCodigo: brand.codigo, modeloCodigo: melhor.modelo.code, anoCodigoFipe: melhor.anoCode,
+                modeloFipe: melhor.modelo.name, consultadoEm: new Date().toISOString() };
+            salvarVeiculos(vehicles);
+        }
+        renderizarFipePerfil();
+        showToast('FIPE: ' + melhor.modelo.name, 'success');
+    } catch (e) {
+        showToast('Não achei esse modelo na FIPE. Toque em Editar e escolha na lista.', 'error');
+        editarVeiculoAtivo();
+    }
 }
 async function atualizarFipePerfil() {
     const v = getVeiculoAtivo();

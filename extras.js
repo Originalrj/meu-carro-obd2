@@ -114,7 +114,8 @@ function renderizarTendenciaSaude() {
     const el = document.getElementById('perfil-saude-tendencia');
     if (!el) return;
     const snaps = _lerExtras('saude_mensal', []);
-    if (snaps.length < 2) { el.innerHTML = ''; return; }
+    if (snaps.length < 2) { el.innerHTML = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
     const primeiro = snaps[0], ultimo = snaps[snaps.length - 1];
     const delta = ultimo.tensaoCarga - primeiro.tensaoCarga;
     el.innerHTML = `<div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;"><i class="fas fa-heartbeat"></i> Tendência da carga</div>
