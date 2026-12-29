@@ -44,7 +44,7 @@ function tokenDriveValido() {
 function initGoogleDrive() {
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
-    script.onload = () => console.log('[GDRIVE] Google Identity Services loaded');
+    script.onload = () => { console.log('[GDRIVE] Google Identity Services loaded'); tentarReconectarDriveSilencioso(); };
     script.onerror = () => console.warn('[GDRIVE] Falha ao carregar Google Identity Services');
     document.head.appendChild(script);
     atualizarUIDrive();
@@ -90,6 +90,30 @@ function conectarGoogleDrive() {
     });
 
     client.requestAccessToken();
+}
+
+// Reconexao silenciosa: se o usuario ja conectou antes e a sessao Google
+// do navegador continua valida, renova o token sem popup (prompt:'none').
+// Se o Google exigir interacao, falha em silencio e o botao continua la.
+function tentarReconectarDriveSilencioso() {
+    if (localStorage.getItem('gdrive_connected') !== 'true') return;
+    if (!GDRIVE_CONFIG.CLIENT_ID || !window.google || !window.google.accounts) return;
+    const client = google.accounts.oauth2.initTokenClient({
+        client_id: GDRIVE_CONFIG.CLIENT_ID,
+        scope: GDRIVE_CONFIG.SCOPES,
+        prompt: 'none',
+        callback: (resp) => {
+            if (resp.error || !resp.access_token) return;
+            gdriveToken = resp.access_token;
+            gdriveTokenExpiraEm = Date.now() + ((resp.expires_in || 3600) * 1000) - 60000;
+            gdriveConnected = true;
+            atualizarUIDrive();
+            iniciarAutoSync();
+            sincronizarComDrive();
+        },
+        error_callback: () => {}
+    });
+    try { client.requestAccessToken({ prompt: 'none' }); } catch (e) {}
 }
 
 function desconectarGoogleDrive() {
