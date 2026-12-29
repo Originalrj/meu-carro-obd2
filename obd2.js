@@ -3212,7 +3212,7 @@ const SENSORES_OBD = [
     { id: 'pressaoMAP', label: 'Pressão MAP', icon: '🔴', unit: 'kPa', decimals: 0, min: 0, max: 110, critico: [95, 110], alerta: [80, 95] },
     { id: 'consumoInstantaneo', label: 'Consumo', icon: '⛽', unit: 'L/h', decimals: 1, min: 0, max: 20, critico: [15, 20], alerta: [10, 15] },
     { id: 'nivelO2', label: 'Sensor O₂', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
-    { id: 'pontoIgnicao', label: 'Ponto Ignição', icon: '⚡', unit: '°', decimals: 1, min: -64, max: 64, critico: [30, 40], alerta: [25, 30] },
+    { id: 'pontoIgnicao', label: 'Ponto Ignição', icon: '⚡', unit: '°', decimals: 1, min: -64, max: 64, critico: [45, 64], alerta: [40, 45] },
     { id: 'fuelTrimSTFT', label: 'Fuel Trim STFT', icon: '🔧', unit: '%', decimals: 1, min: -30, max: 30, critico: [-30, -20], alerta: [-20, -10], criticoAlto: [20, 30], alertaAlto: [10, 20] },
     { id: 'fuelTrimLTFT', label: 'Fuel Trim LTFT', icon: '🔧', unit: '%', decimals: 1, min: -30, max: 30, critico: [-30, -20], alerta: [-20, -10], criticoAlto: [20, 30], alertaAlto: [10, 20] },
     { id: 'pressaoCombustivel', label: 'Pressão Comb.', icon: '⛽', unit: 'kPa', decimals: 0, min: 0, max: 765, critico: [0, 250], alerta: [250, 300], criticoAlto: [500, 765], alertaAlto: [450, 500] },
@@ -3230,7 +3230,7 @@ const SENSORES_OBD = [
     { id: 'tempOleo', label: 'Temp. Óleo', icon: '🛢️', unit: '°C', decimals: 0, min: -40, max: 160, critico: [130, 160], alerta: [115, 130] },
     { id: 'consumoRealLh', label: 'Consumo Real', icon: '⛽', unit: 'L/h', decimals: 1, min: 0, max: 30, critico: [20, 30], alerta: [15, 20] },
     { id: 'pressaoBarometrica', label: 'Pressão Barom.', icon: '🌍', unit: 'kPa', decimals: 0, min: 50, max: 110, critico: [], alerta: [] },
-    { id: 'tempCatalisador', label: 'Temp. Catalisador', icon: '🔥', unit: '°C', decimals: 0, min: 0, max: 1000, critico: [850, 1000], alerta: [750, 850] },
+    { id: 'tempCatalisador', label: 'Temp. Catalisador', icon: '🔥', unit: '°C', decimals: 0, min: 0, max: 1000, critico: [900, 1000], alerta: [850, 900] },
     { id: 'torqueSolicitado', label: 'Torque Solicitado', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [], alerta: [] },
     { id: 'torqueReal', label: 'Torque Real', icon: '⚡', unit: '%', decimals: 0, min: -125, max: 130, critico: [], alerta: [] }
 ];
@@ -3693,7 +3693,7 @@ function renderizarDiagnostico() {
     // --- ANÁLISE DE CONSUMO ---
     const consumoContainer = document.getElementById('diag-consumo');
     if (consumoContainer && L.consumoEsperado > 0) {
-        const real = L.consumoInstantaneo;
+        const real = (typeof L.consumoInstantaneo === 'number') ? L.consumoInstantaneo : 0;
         const esperado = L.consumoEsperado;
         const delta = real - esperado;
         const pctDelta = ((delta / esperado) * 100).toFixed(0);

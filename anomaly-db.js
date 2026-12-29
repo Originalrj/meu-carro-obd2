@@ -191,6 +191,11 @@ function detectarAnomalias() {
         const _rpmCtx = (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null;
         if ((_rpmCtx === null || _rpmCtx <= 0) && ['pressaoMAP','fuelTrimSTFT','fuelTrimLTFT','pontoIgnicao','nivelO2'].includes(def.id)) continue;
         if (def.id === 'tensaoBateria' && _rpmCtx !== null && _rpmCtx > 0 && _rpmCtx < 500) continue;
+        // MAP alto sob carga/acelerando e normal; so preocupa em marcha lenta.
+        const _velCtx = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
+        if (def.id === 'pressaoMAP' && ((_velCtx || 0) > 5 || (_rpmCtx || 0) > 1500)) continue;
+        // Ar de admissao quente parado no transito e normal.
+        if (def.id === 'tempArAdmissao' && (_velCtx || 0) <= 5) continue;
         const valor = (typeof getSensorValue === 'function') ? getSensorValue(def.id) : leiturasOBD[def.id];
         if (valor === null || valor === undefined || Number.isNaN(valor)) continue;
         const sev = avaliarSeveridadeSensor(def, valor);
