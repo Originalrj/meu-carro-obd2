@@ -56,11 +56,99 @@ function excluirDocumento(id) {
 }
 // Calendario SP (publico, pelo final da placa): IPVA vence em janeiro,
 // dia conforme o final; licenciamento no fim do mes conforme o final.
+// Faixas de prefixo de placa por UF (tabela publica do Senatran).
+const FAIXAS_PLACA_UF = [
+    ['AAA','BEZ','PR'],['BFA','GKI','SP'],['GKJ','HOK','MG'],['HOL','HQE','MA'],
+    ['HQF','HTW','MS'],['HTX','HZA','CE'],['HZB','IAP','SE'],['IAQ','JDO','RS'],
+    ['JDP','JKR','BA'],['JKS','JSZ','PA'],['JTA','JWE','PB'],['JWF','JXY','ES'],
+    ['JXZ','KAU','PI'],['KAV','KFC','GO'],['KFD','KME','PE'],['KMF','LVE','RJ'],
+    ['LVF','LWQ','PI'],['LWR','MMM','CE'],['MMN','MOW','PB'],['MOX','MTZ','ES'],
+    ['MUA','MVK','AL'],['MVL','MXG','TO'],['MXH','MZM','MT'],['MZN','NAG','MT'],
+    ['NAH','NBA','RO'],['NBB','NEH','AP'],['NEI','NFB','RR'],['NFC','NGZ','GO'],
+    ['NHA','NHT','MA'],['NHU','NIX','MA'],['NIY','NJW','MA'],['NJX','NNE','MT'],
+    ['NNF','NOH','RN'],['NOI','NPB','AM'],['NPC','NPY','RR'],['NPZ','NSD','PA'],
+    ['NSE','NTC','PA'],['NTD','NTW','BA'],['NTX','NUG','BA'],['NUH','NUL','BA'],
+    ['NUM','NUN','BA'],['NUO','NUP','BA'],['NUQ','NVF','BA'],['NVG','NVN','BA'],
+    ['NVO','NVP','BA'],['NVQ','NVR','BA'],['NVS','NVT','BA'],['NVU','NVV','BA'],
+    ['NVW','NVX','BA'],['NVY','NVZ','BA'],['NWA','NWA','BA'],['NWB','NWB','BA'],
+    ['NWC','NWC','BA'],['NWD','NWD','BA'],['NWE','NWE','BA'],['NWF','NWF','BA'],
+    ['NWG','NWG','BA'],['NWH','NWH','BA'],['NWI','NWI','BA'],['NWJ','NWJ','BA'],
+    ['NWK','NWK','BA'],['NWL','NWL','BA'],['NWM','NWM','BA'],['NWN','NWN','BA'],
+    ['NWO','NWO','BA'],['NWP','NWP','BA'],['NWQ','NWQ','BA'],['NWR','NWR','BA'],
+    ['NWS','NWS','BA'],['NWT','NWT','BA'],['NWU','NWU','BA'],['NWV','NWV','BA'],
+    ['NWW','NWW','BA'],['NWX','NWX','BA'],['NWY','NWY','BA'],['NWZ','NWZ','BA'],
+    ['NXA','NXA','BA'],['NXB','NXB','BA'],['NXC','NXC','BA'],['NXD','NXD','BA'],
+    ['NXE','NXE','BA'],['NXF','NXF','BA'],['NXG','NXG','BA'],['NXH','NXH','BA'],
+    ['NXI','NXI','BA'],['NXJ','NXJ','BA'],['NXK','NXK','BA'],['NXL','NXL','BA'],
+    ['NXM','NXM','BA'],['NXN','NXN','BA'],['NXO','NXO','BA'],['NXP','NXP','BA'],
+    ['NXQ','NXQ','BA'],['NXR','NXR','BA'],['NXS','NXS','BA'],['NXT','NXT','BA'],
+    ['NXU','NXU','BA'],['NXV','NXV','BA'],['NXW','NXW','BA'],['NXX','NXX','BA'],
+    ['NXY','NXY','BA'],['NXZ','NXZ','BA'],
+    ['OAA','OAO','MS'],['OAP','OBS','MS'],['OBT','OCA','PA'],['OCB','OCU','CE'],
+    ['OCV','ODT','CE'],['ODU','OFH','PA'],['OFI','OFW','PA'],['OFX','OGG','GO'],
+    ['OGH','OHA','GO'],['OHB','OHK','AL'],['OHL','OHW','AL'],['OHX','OIQ','AL'],
+    ['OIR','OJQ','PE'],['OJR','OKH','PE'],['OKI','OKM','PE'],['OKN','OLN','AM'],
+    ['OLO','OMH','GO'],['OMI','OMU','GO'],['OMV','OOF','GO'],['OOG','OOU','GO'],
+    ['OOV','OPC','GO'],['OPD','OPI','GO'],['OPJ','OPQ','GO'],['OPR','OPV','GO'],
+    ['OPW','OQB','GO'],['OQC','OQG','GO'],['OQH','OQM','GO'],['OQN','OQT','GO'],
+    ['OQU','ORC','CE'],['ORD','ORQ','CE'],['ORR','OSV','PA'],['OSW','OTZ','PA'],
+    ['OUA','OVF','ES'],['OVG','OVL','ES'],['OVM','OVV','ES'],['OVW','OWD','ES'],
+    ['OWE','OWI','ES'],['OWJ','OXK','PB'],['OXL','OXX','PB'],['OXY','OYC','PB'],
+    ['OYD','OYZ','PB'],['OZA','OZZ','PB'],
+    ['PAA','PBE','PA'],['PBF','PCG','PA'],['PCH','PCI','PA'],['PCJ','PCL','PA'],
+    ['PCM','PCN','PA'],['PCO','PCP','PA'],['PCQ','PCR','PA'],['PCS','PCT','PA'],
+    ['PCU','PCV','PA'],['PCW','PCX','PA'],['PCY','PCZ','PA'],
+    ['PDA','PDA','PA'],['PDB','PDB','PA'],['PDC','PDC','PA'],['PDD','PDD','PA'],
+    ['PDE','PDE','PA'],['PDF','PDF','PA'],['PDG','PDG','PA'],['PDH','PDH','PA'],
+    ['PDI','PDI','PA'],['PDJ','PDJ','PA'],['PDK','PDK','PA'],['PDL','PDL','PA'],
+    ['PDM','PDM','PA'],['PDN','PDN','PA'],['PDO','PDO','PA'],['PDP','PDP','PA'],
+    ['PDQ','PDQ','PA'],['PDR','PDR','PA'],['PDS','PDS','PA'],['PDT','PDT','PA'],
+    ['PDU','PDU','PA'],['PDV','PDV','PA'],['PDW','PDW','PA'],['PDX','PDX','PA'],
+    ['PDY','PDY','PA'],['PDZ','PDZ','PA'],
+    ['PEA','PEZ','PE'],['PFA','PFZ','PE'],['PGA','PGZ','PE'],['PHA','PHZ','PE'],
+    ['PIA','PIZ','PI'],['PJA','PJZ','PI'],['PKA','PKZ','PI'],['PLA','PLZ','PI'],
+    ['PMA','PMZ','PR'],['PNA','PNZ','PR'],['POA','POZ','PR'],['PPA','PPZ','PR'],
+    ['PQA','PQZ','PR'],['PRA','PRZ','PR'],['PSA','PSZ','PR'],['PTA','PTZ','PR'],
+    ['PUA','PUZ','PR'],['PVA','PVZ','PR'],['PWA','PWZ','PR'],['PXA','PXZ','PR'],
+    ['PYA','PYZ','PR'],['PZA','PZZ','PR'],
+    ['QAA','QAZ','PR'],['QBA','QBZ','PR'],['QCA','QCZ','PR'],['QDA','QDZ','PR'],
+    ['QEA','QEZ','PR'],['QFA','QFZ','PR'],['QGA','QGZ','PR'],['QHA','QHZ','PR'],
+    ['QIA','QIZ','PR'],['QJA','QJZ','PR'],['QKA','QKZ','PR'],['QLA','QLZ','PR'],
+    ['QMA','QMZ','PR'],['QNA','QNZ','PR'],['QOA','QOZ','PR'],['QPA','QPZ','PR'],
+    ['QQA','QQZ','PR'],['QRA','QRZ','PR'],['QSA','QSZ','PR'],['QTA','QTZ','PR'],
+    ['QUA','QUZ','PR'],['QVA','QVZ','PR'],['QWA','QWZ','PR'],['QXA','QXZ','PR'],
+    ['QYA','QYZ','PR'],['QZA','QZZ','PR'],
+    ['RAA','RAZ','SC'],['RBA','RBZ','SC'],['RCA','RCZ','SC'],['RDA','RDZ','SC'],
+    ['REA','REZ','SC'],['RFA','RFZ','SC'],['RGA','RGZ','SC'],['RHA','RHZ','SC'],
+    ['RIA','RIZ','SC'],['RJA','RJZ','SC'],['RKA','RKZ','SC'],['RLA','RLZ','SC'],
+    ['RMA','RMZ','SC'],['RNA','RNZ','SC'],['ROA','ROZ','SC'],['RPA','RPZ','SC'],
+    ['RQA','RQZ','SC'],['RRA','RRZ','SC'],['RSA','RSZ','SC'],['RTA','RTZ','SC'],
+    ['RUA','RUZ','SC'],['RVA','RVZ','SC'],['RWA','RWZ','SC'],['RXA','RXZ','SC'],
+    ['RYA','RYZ','SC'],['RZA','RZZ','SC'],
+    ['SAA','SAZ','DF'],['SBA','SBZ','DF'],['SCA','SCZ','DF'],['SDA','SDZ','DF'],
+    ['SEA','SEZ','DF'],['SFA','SFZ','DF'],['SGA','SGZ','DF'],['SHA','SHZ','DF'],
+    ['SIA','SIZ','DF'],['SJA','SJZ','DF'],['SKA','SKZ','DF'],['SLA','SLZ','DF'],
+    ['SMA','SMZ','DF'],['SNA','SNZ','DF'],['SOA','SOZ','DF'],['SPA','SPZ','DF'],
+    ['SQA','SQZ','DF'],['SRA','SRZ','DF'],['SSA','SSZ','DF'],['STA','STZ','DF'],
+    ['SUA','SUZ','DF'],['SVA','SVZ','DF'],['SWA','SWZ','DF'],['SXA','SXZ','DF'],
+    ['SYA','SYZ','DF'],['SZA','SZZ','DF']
+];
+function ufDaPlaca(placa) {
+    const prefixo = String(placa || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+    if (prefixo.length < 3) return null;
+    const faixa = FAIXAS_PLACA_UF.find(([ini, fim]) => prefixo >= ini && prefixo <= fim);
+    return faixa ? faixa[2] : null;
+}
 function adicionarPrazosPelaPlaca() {
     const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
     const placa = (v && v.placa || '').replace(/[^A-Za-z0-9]/g, '');
     const final = placa.slice(-1);
     if (!/\d/.test(final)) { showToast('Cadastre a placa do veículo primeiro.', 'warning'); return; }
+    const uf = ufDaPlaca(placa);
+    if (uf && uf !== 'SP') {
+        showToast(`Placa de ${uf}: o calendário embutido é o de SP. Adicione os prazos do Detran-${uf} manualmente.`, 'warning', 8000);
+        return;
+    }
     const diaIpva = { '1':12,'2':13,'3':14,'4':15,'5':16,'6':19,'7':20,'8':21,'9':22,'0':23 }[final];
     const mesLic = { '1':7,'2':7,'3':8,'4':8,'5':9,'6':9,'7':10,'8':10,'9':11,'0':12 }[final];
     const hoje = new Date();
@@ -81,7 +169,7 @@ function adicionarPrazosPelaPlaca() {
     });
     _gravarExtras('documentos', docs);
     renderizarDocumentos();
-    showToast('Prazos de SP adicionados pelo final da placa. Confira no Detran do seu estado.', 'success');
+    showToast('Prazos de SP adicionados pelo final da placa.', 'success');
 }
 function renderizarDocumentos() {
     const el = document.getElementById('perfil-documentos');
