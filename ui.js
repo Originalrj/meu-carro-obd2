@@ -3264,9 +3264,10 @@ function calcularStatusPeca(peca, kmAtual, kmLastMaintenance) {
 // Sistema de freio traseiro por modelo (base conferida dez/2026).
 // 'tambor': sem pastilha/disco atras, usa sapata. 'disco': pastilha atras.
 const FREIO_TRASEIRO_MODELO = [
-    [/gol|voyage|saveiro|onix|hb20|argo|cronos|mobi|uno|kwid|sandero|logan|strada|tracker|toro|pulse|fastback|kicks|l200|triton/i, 'tambor'],
+    [/gol|voyage|saveiro|onix|hb20|argo|cronos|mobi|uno|kwid|sandero|logan|strada|tracker|toro|pulse|fastback|kicks|l200|triton|\bka\b|prisma|etios|yaris|march|versa|fox|spin|cobalt|city|fit|duster|montana|s10|amarok|jimny|208|c3|cactus|captur|oroch|fiorino/i, 'tambor'],
     [/hilux/i, 'tambor'],
-    [/corolla|civic|renegade|compass|t-?cross|nivus|hr-?v|sw4|eclipse|outlander|forester|crosstrek|\bxv\b/i, 'disco'],
+    [/corolla|civic|renegade|compass|t-?cross|nivus|hr-?v|sw4|eclipse|outlander|forester|crosstrek|\bxv\b|taos|tiguan|territory|dolphin|song|haval|tiggo|cerato|sportage|tucson|asx|pajero/i, 'disco'],
+    [/ranger|frontier/i, null],
     [/creta/i, null]
     [/polo|virtus/i, null] // varia por versao: TSI disco, aspirado tambor
 ];
