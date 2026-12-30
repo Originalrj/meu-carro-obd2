@@ -33,6 +33,15 @@
                 <div id="stat-tipo-conexao" class="stat-mini"><i class="fas fa-satellite-dish"></i> ELM327</div>
             </div>
 
+            <div id="banner-scanner" style="background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);border-radius:12px;padding:12px;margin:10px 0;font-size:12px;line-height:1.5;color:#cbd5e1;">
+                <strong style="color:#93c5fd;">🔵 Ainda não tem o scanner?</strong><br>
+                O app lê seu carro pelo <strong>ELM327 Bluetooth</strong> — aquele adaptador azul baratinho que pluga embaixo do painel. Sem ele, você usa manutenção, peças, FIPE e mapa; com ele, destrava sensores e diagnóstico ao vivo.
+                <div style="display:flex;gap:8px;margin-top:10px;">
+                    <button class="btn-main" style="flex:1;margin:0;" onclick="irParaScannerPecas()">Ver onde comprar</button>
+                    <button class="btn-main" style="flex:1;margin:0;background:rgba(255,255,255,0.08);color:#fff;" onclick="abrirCompatibilidade()">Funciona no meu carro?</button>
+                </div>
+                <button onclick="fecharBannerScanner()" style="background:none;border:none;color:#64748b;font-size:11px;margin-top:8px;cursor:pointer;">Já tenho scanner, não mostrar de novo</button>
+            </div>
             <div class="gauge-container">
                 <svg class="gauge-svg" viewBox="0 0 120 120">
                     <circle class="gauge-bg" cx="60" cy="60" r="50"></circle>

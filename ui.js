@@ -3112,12 +3112,21 @@ const BANCO_PECAS = {
                 { id: "p41", nome: "Lâmpadas do Farol (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 24 }
             ]
         }
+    },
+    "acessorios": {
+        label: "Acessórios",
+        subs: {
+            "Scanner OBD2": [
+                { id: "p46", nome: "Scanner OBD2 ELM327 Bluetooth", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 120 }
+            ]
+        }
     }
 };
 
 // Descrição e faixa de preço de referência por peça (valores aproximados de
 // mercado, só para o usuário ter noção — preço real é o da loja).
 const INFO_PECAS = {
+    "Scanner OBD2 ELM327 Bluetooth": ["O azulzinho que todo mundo usa. Pluga na tomada OBD2 embaixo do painel e conecta no celular. Prefira Bluetooth 4.0 (BLE), que funciona em Android e iPhone.", "R$ 25–70"],
     "Filtro de Óleo": ["Troca junto com o óleo. Filtro saturado força a bomba e suja o óleo novo.", "R$ 20–60"],
     "Filtro de Ar do Motor": ["Ar limpo para a mistura. Sujo aumenta consumo e perde força.", "R$ 30–90"],
     "Filtro de Combustível": ["Protege bicos e bomba. Entupido causa falha e perda de potência.", "R$ 25–80"],

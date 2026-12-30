@@ -505,3 +505,18 @@ function abrirCompatibilidade() {
     document.body.appendChild(m);
     m.addEventListener('click', e => { if (e.target === m) m.remove(); });
 }
+
+function fecharBannerScanner() {
+    localStorage.setItem('banner_scanner_oculto', '1');
+    const b = document.getElementById('banner-scanner');
+    if (b) b.remove();
+}
+function irParaScannerPecas() {
+    if (typeof nav === 'function') nav('shop');
+}
+document.addEventListener('DOMContentLoaded', () => {
+    if (localStorage.getItem('banner_scanner_oculto')) {
+        const b = document.getElementById('banner-scanner');
+        if (b) b.remove();
+    }
+});
