@@ -448,3 +448,49 @@ function _opcoesDaBase(base, veiculo) {
 }
 function opcoesBateriaVeiculo(v) { return _opcoesDaBase(APLICACOES_BATERIA, v); }
 function opcoesCorreiaVeiculo(v) { return _opcoesDaBase(APLICACOES_CORREIA, v); }
+
+// Plano de manutenção do fabricante (manuais/revisões oficiais, dez/2026).
+// Intervalo em km por item; uso severo = metade (regra geral das montadoras).
+const PLANO_FABRICANTE = [
+    { marca: /volkswagen|vw/i, modelo: /gol|polo|t-?cross|nivus|virtus|saveiro|voyage/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 30000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 40000, 'Fluido de Freio DOT4': 40000 } },
+    { marca: /fiat/i, modelo: /argo|mobi|strada|pulse|fastback|cronos|uno|fiorino/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 20000,
+        'Filtro de Combustível': 20000, 'Jogo de Velas de Ignição': 40000,
+        'Fluido de Freio DOT4': 40000, 'Fluido de Arrefecimento': 240000 } },
+    { marca: /fiat|jeep/i, modelo: /toro|renegade|compass/i, itens: {
+        'Óleo de Motor': 12000, 'Filtro de Óleo': 12000, 'Filtro de Ar do Motor': 24000,
+        'Filtro de Combustível': 12000, 'Jogo de Velas de Ignição': 60000,
+        'Fluido de Freio DOT4': 36000, 'Fluido de Arrefecimento': 240000 } },
+    { marca: /chevrolet|gm/i, modelo: /onix|prisma|tracker|spin|cobalt|montana/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 30000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 40000,
+        'Fluido de Freio DOT4': 40000, 'Fluido de Arrefecimento': 150000 } },
+    { marca: /hyundai/i, modelo: /hb20|creta/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 40000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 60000 } },
+    { marca: /honda/i, modelo: /hr-?v/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 20000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 60000,
+        'Fluido de Arrefecimento': 200000 } },
+    { marca: /renault/i, modelo: /kwid|sandero|logan|duster|oroch|captur/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 10000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 40000,
+        'Fluido de Freio DOT4': 80000, 'Fluido de Arrefecimento': 80000 } },
+    { marca: /nissan/i, modelo: /kicks|versa|march/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 20000,
+        'Filtro de Combustível': 20000, 'Jogo de Velas de Ignição': 40000,
+        'Fluido de Arrefecimento': 80000 } },
+    { marca: /ford/i, modelo: /\\bka\\b/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000, 'Filtro de Ar do Motor': 40000,
+        'Filtro de Combustível': 10000, 'Jogo de Velas de Ignição': 40000,
+        'Fluido de Arrefecimento': 160000 } },
+    { marca: /toyota/i, modelo: /corolla|yaris|etios|hilux|sw4/i, itens: {
+        'Óleo de Motor': 10000, 'Filtro de Óleo': 10000 } }
+];
+function planoFabricanteKm(veiculo, nomePeca) {
+    if (!veiculo) return null;
+    const plano = PLANO_FABRICANTE.find(p => p.marca.test(veiculo.marca || '') && p.modelo.test(veiculo.modelo || ''));
+    return plano && plano.itens[nomePeca] ? plano.itens[nomePeca] : null;
+}

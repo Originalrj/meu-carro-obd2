@@ -3256,7 +3256,47 @@ function mapaUltimaManutencao() {
     return mapa;
 }
 
+
+// Vida útil por TIPO da peça instalada (o prazo muda com o tipo).
+const TIPOS_PECA = {
+    'Jogo de Velas de Ignição': [
+        ['comum', 'Vela comum (cobre/nickel)', 30000],
+        ['platina', 'Vela de platina', 60000],
+        ['iridium', 'Vela de iridium', 80000]
+    ],
+    'Óleo de Motor': [
+        ['mineral', 'Óleo mineral', 5000],
+        ['semissintetico', 'Óleo semissintético', 7500],
+        ['sintetico', 'Óleo sintético', 10000]
+    ],
+    'Pastilha de Freio Dianteira': [
+        ['comum', 'Pastilha comum', 30000],
+        ['ceramica', 'Pastilha cerâmica', 45000]
+    ]
+};
+function tipoPecaInstalado(nome) {
+    try { return localStorage.getItem(chaveV('tipo_peca_' + nome)) || ''; } catch (e) { return ''; }
+}
+function definirTipoPeca(nome, tipo) {
+    try { localStorage.setItem(chaveV('tipo_peca_' + nome), tipo); } catch (e) {}
+    renderizarCatalogoInteligente();
+}
+function vidaUtilEfetiva(peca) {
+    // 1) plano do fabricante para o modelo; 2) tipo da peça; 3) padrão
+    if (typeof planoFabricanteKm === 'function' && typeof getVeiculoAtivo === 'function') {
+        const doPlano = planoFabricanteKm(getVeiculoAtivo(), peca.nome);
+        if (doPlano) return doPlano;
+    }
+    const tipos = TIPOS_PECA[peca.nome];
+    if (tipos) {
+        const escolhido = tipos.find(x => x[0] === tipoPecaInstalado(peca.nome));
+        if (escolhido) return escolhido[2];
+    }
+    return peca.vidaUtilKm;
+}
+
 function calcularStatusPeca(peca, kmAtual, kmLastMaintenance) {
+    peca = Object.assign({}, peca, { vidaUtilKm: vidaUtilEfetiva(peca) });
     if (peca.vidaUtilKm <= 0) return { pct: 100, kmRestante: Infinity, vencida: false, proxima: false, semHistorico: false };
     // Sem registro NÃO é "vencida desde 0 km": é histórico desconhecido.
     if (!(peca.nome in kmLastMaintenance)) {
