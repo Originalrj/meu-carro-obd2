@@ -475,3 +475,33 @@ async function compartilharInspecao() {
     if (navigator.share) { try { await navigator.share({ title: 'Inspeção para compra', text: texto }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(texto); showToast('Inspeção copiada.', 'success'); } catch (e) {}
 }
+
+// "Funciona no meu carro?" — compatibilidade explicada sem jargão.
+function abrirCompatibilidade() {
+    const antigo = document.getElementById('modal-compat');
+    if (antigo) antigo.remove();
+    const m = document.createElement('div');
+    m.id = 'modal-compat';
+    m.className = 'modal-overlay';
+    m.innerHTML = `
+    <div class="modal-content glass-card" style="max-width:520px;max-height:88vh;overflow-y:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h4 style="margin:0;color:var(--accent);">🚗 Funciona no meu carro?</h4>
+            <button onclick="document.getElementById('modal-compat').remove()" style="background:none;border:none;color:#94a3b8;font-size:20px;cursor:pointer;">×</button>
+        </div>
+        <div style="font-size:13px;line-height:1.6;color:#cbd5e1;margin-top:12px;">
+            <p><strong style="color:#4ade80;">✅ Funciona:</strong> carro a gasolina ou flex vendido no Brasil de <strong>2010 para cá</strong>. Por lei, todos falam a mesma língua do scanner (OBD2). É só plugar o ELM327 na tomada de diagnóstico (geralmente embaixo do painel, perto da direção) e conectar pelo Bluetooth.</p>
+            <p><strong style="color:#facc15;">⚠️ Funciona com limites:</strong></p>
+            <ul style="margin:4px 0 10px 18px;padding:0;">
+                <li><strong>Diesel:</strong> modelos mais novos conectam; diesel antigo (antes de ~2012) pode não responder.</li>
+                <li><strong>Híbrido e elétrico:</strong> conecta e lê o básico, mas a bateria de tração e sistemas próprios não aparecem num scanner comum.</li>
+                <li><strong>ABS, airbag e câmbio:</strong> nenhum scanner genérico lê esses módulos — só o motor e emissões. Isso é limite do aparelho, não do app.</li>
+            </ul>
+            <p><strong style="color:#f87171;">❌ Não funciona:</strong> carro anterior a 2010 sem OBD2, ou scanner ELM327 falsificado de má qualidade que nem conecta. Se o seu scanner não conectar em nenhum carro, o problema é ele.</p>
+            <p style="background:rgba(255,255,255,0.05);border-radius:8px;padding:10px;">💡 <strong>Dica:</strong> prefira ELM327 <strong>Bluetooth 4.0 (BLE)</strong> para Android e iPhone. Os modelos só Bluetooth clássico não funcionam no iPhone.</p>
+            <p>Sem scanner ainda? No catálogo de Peças você encontra a indicação com link de compra.</p>
+        </div>
+    </div>`;
+    document.body.appendChild(m);
+    m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+}
