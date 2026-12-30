@@ -3043,7 +3043,8 @@ const BANCO_PECAS = {
         subs: {
             "Pastilhas": [
                 { id: "p15", nome: "Pastilha de Freio Dianteira", vidaUtilKm: 30000, prioridade: "Crítica" },
-                { id: "p17", nome: "Pastilha de Freio Traseira", vidaUtilKm: 40000, prioridade: "Alta" }
+                { id: "p17", nome: "Pastilha de Freio Traseira", vidaUtilKm: 40000, prioridade: "Alta" },
+                { id: "p45", nome: "Sapata de Freio Traseira (Lona)", vidaUtilKm: 60000, prioridade: "Alta" }
             ],
             "Discos": [
                 { id: "p16", nome: "Disco de Freio Dianteiro (Par)", vidaUtilKm: 60000, prioridade: "Média" },
@@ -3133,7 +3134,8 @@ const INFO_PECAS = {
     "Sensor MAP": ["Mede pressão do coletor para dosar combustível.", "R$ 100–350"],
     "Sensor MAF / Fluxo de Ar": ["Mede o ar admitido. Sujo desregula a mistura e o consumo.", "R$ 200–700"],
     "Pastilha de Freio Dianteira": ["Item de segurança. Chiado e pedal baixo são sinais de troca.", "R$ 90–350"],
-    "Pastilha de Freio Traseira": ["Muitos carros usam tambor atrás — confirme se o seu tem disco traseiro.", "R$ 80–300"],
+    "Pastilha de Freio Traseira": ["Só em carros com disco atrás.", "R$ 80–300"],
+    "Sapata de Freio Traseira (Lona)": ["Freio traseiro a tambor, comum em carro popular. Dura mais que pastilha.", "R$ 60–200"],
     "Disco de Freio Dianteiro (Par)": ["Troca em par, junto com pastilhas novas. Tem variação sólido/ventilado.", "R$ 250–700"],
     "Disco de Freio Traseiro (Par)": ["Só em carros com disco atrás. Confira antes de comprar.", "R$ 200–600"],
     "Mangueira de Freio": ["Flexível que leva pressão à pinça. Rachada é risco de perder o freio.", "R$ 40–130"],
@@ -3258,6 +3260,28 @@ function calcularStatusPeca(peca, kmAtual, kmLastMaintenance) {
     return { pct, kmRestante, vencida: kmRestante <= 0, proxima: kmRestante > 0 && kmRestante <= 3000 };
 }
 
+
+// Sistema de freio traseiro por modelo (base conferida dez/2026).
+// 'tambor': sem pastilha/disco atras, usa sapata. 'disco': pastilha atras.
+const FREIO_TRASEIRO_MODELO = [
+    [/gol|voyage|saveiro|onix|hb20|argo|cronos|mobi|uno|kwid|sandero|logan/i, 'tambor'],
+    [/corolla|civic|renegade/i, 'disco'],
+    [/polo|virtus/i, null] // varia por versao: TSI disco, aspirado tambor
+];
+function sistemaFreioTraseiro() {
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    if (!v) return null;
+    const salvo = localStorage.getItem(chaveV('freio_traseiro'));
+    if (salvo) return salvo;
+    const nome = ((v.marca || '') + ' ' + (v.modelo || ''));
+    for (const [re, sis] of FREIO_TRASEIRO_MODELO) if (re.test(nome)) return sis;
+    return null;
+}
+function definirFreioTraseiro(sis) {
+    localStorage.setItem(chaveV('freio_traseiro'), sis);
+    renderizarCatalogoInteligente();
+}
+
 function renderizarCatalogoInteligente() {
     const container = document.getElementById('catalogo-container');
     if (!container) return;
@@ -3306,7 +3330,10 @@ function renderizarCatalogoInteligente() {
     });
     html += `</div>`;
 
-    const pecasFiltradas = catData.subs[subAtiva] || [];
+    let pecasFiltradas = catData.subs[subAtiva] || [];
+    const freioTras = sistemaFreioTraseiro();
+    if (freioTras === 'tambor') pecasFiltradas = pecasFiltradas.filter(p => !/Pastilha de Freio Traseira|Disco de Freio Traseiro/.test(p.nome));
+    if (freioTras === 'disco') pecasFiltradas = pecasFiltradas.filter(p => !/Sapata de Freio/.test(p.nome));
 
     if (pecasFiltradas.length === 0) {
         html += `<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Nenhuma peça nesta categoria.</div>`;
