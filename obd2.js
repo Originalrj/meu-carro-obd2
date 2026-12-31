@@ -1235,39 +1235,53 @@ function editarOdometro() {
     }
 }
 
+// Consumo: instantaneo suavizado (media movel) e medio da VIAGEM
+// (distancia / combustivel integrados desde a conexao). Sem registro de
+// abastecimento, o medio NAO copia o instantaneo.
+let _consSuave = null, _viagemKm = 0, _viagemLitros = 0, _ultimoTickConsumo = null;
 function atualizarPainelConsumo() {
     const elInst = document.getElementById('val-instant');
     const elMedio = document.getElementById('val-consumo-medio');
     const elKmRest = document.getElementById('val-km-restantes');
     const vel = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
     let consLh = (typeof getSensorValue === 'function') ? getSensorValue('consumoInstantaneo') : null;
-    // Carro sem PID de fluxo (ex.: Gol): usa a estimativa por carga/rpm,
-    // marcada com ~ para nao passar por medicao.
     const estimado = (consLh === null || consLh === undefined) && leiturasOBD.consumoEsperado > 0;
     if (estimado) consLh = leiturasOBD.consumoEsperado;
+    // Suavizacao: o instantaneo de fabrica tambem e filtrado; sem filtro
+    // ele pula a cada leitura e nao serve para dirigir.
+    if (consLh !== null && consLh !== undefined && consLh > 0) {
+        _consSuave = (_consSuave === null) ? consLh : _consSuave * 0.8 + consLh * 0.2;
+    }
+    const agora = Date.now();
+    if (_ultimoTickConsumo && vel !== null && _consSuave) {
+        const dtH = Math.min(5, (agora - _ultimoTickConsumo) / 1000) / 3600;
+        _viagemKm += vel * dtH;
+        _viagemLitros += _consSuave * dtH;
+    }
+    _ultimoTickConsumo = agora;
     if (elInst) {
-        if (vel !== null && consLh !== null && consLh > 0 && vel > 5) {
-            const kmL = vel / consLh;
-            elInst.innerHTML = `${estimado ? '~' : ''}${kmL.toFixed(1)} <small style="font-size:10px">km/L</small>`;
-        } else if (consLh !== null && consLh > 0) {
-            elInst.innerHTML = `${estimado ? '~' : ''}${consLh.toFixed(1)} <small style="font-size:10px">L/h</small>`;
+        if (vel !== null && _consSuave && vel > 5) {
+            elInst.innerHTML = `${estimado ? '~' : ''}${(vel / _consSuave).toFixed(1)} <small style="font-size:10px">km/L</small>`;
+        } else if (_consSuave) {
+            elInst.innerHTML = `${estimado ? '~' : ''}${_consSuave.toFixed(1)} <small style="font-size:10px">L/h</small>`;
         } else {
             elInst.innerHTML = `-- <small style="font-size:10px">km/L</small>`;
         }
     }
     const kmLitroReal = calcularKmPorLitro();
-    const kmLitroUsado = kmLitroReal || (vel !== null && consLh > 0 && vel > 20 ? Math.min(25, Math.max(4, vel / consLh)) : null);
+    const kmLitroViagem = (_viagemKm >= 0.5 && _viagemLitros > 0) ? _viagemKm / _viagemLitros : null;
+    const kmLitroUsado = kmLitroReal || kmLitroViagem;
     if (elMedio) {
-        elMedio.innerHTML = kmLitroUsado ? `${kmLitroReal ? '' : '~'}${Number(kmLitroUsado).toFixed(1)} <small style="font-size:10px">km/L</small>` : `-- <small style="font-size:10px">km/L</small>`;
+        elMedio.innerHTML = kmLitroUsado
+            ? `${kmLitroReal ? '' : '~'}${Number(kmLitroUsado).toFixed(1)} <small style="font-size:10px">km/L</small>`
+            : `-- <small style="font-size:10px">km/L</small>`;
     }
     if (elKmRest) {
         const tanqueCap = (typeof getTanqueCapacidade === 'function') ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
         const nivel = (typeof getSensorValue === 'function') ? getSensorValue('nivelCombustivel') : null;
         const litrosRestante = (nivel !== null) ? (nivel / 100) * tanqueCap : null;
-        let kmLitro = kmLitroUsado;
-        if (tanqueCap > 0 && litrosRestante !== null && litrosRestante > 0 && kmLitro > 0) {
-            const kmRest = Math.round(litrosRestante * parseFloat(kmLitro));
-            elKmRest.innerHTML = `${kmRest.toLocaleString()} <small style="font-size:10px">km</small>`;
+        if (tanqueCap > 0 && litrosRestante !== null && litrosRestante > 0 && kmLitroUsado > 0) {
+            elKmRest.innerHTML = `${Math.round(litrosRestante * kmLitroUsado).toLocaleString()} <small style="font-size:10px">km</small>`;
         } else {
             elKmRest.innerHTML = `-- <small style="font-size:10px">km</small>`;
         }
