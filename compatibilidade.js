@@ -120,6 +120,10 @@ function nivelCertezaPeca(nomePeca) {
             }) };
         }
     }
+    // Amortecedor: o proprio item ja diz dianteiro/traseiro e a busca ja
+    // vai filtrada pelo veiculo cadastrado (marca/modelo/ano/motor).
+    // Avisar "varia" aqui era ruido: nao ha escolha restante.
+    if (/amortecedor/i.test(nomePeca || '')) return { nivel: 'generica', regra: null };
     const regra = regraVariacaoPeca(nomePeca);
     if (!regra) return { nivel: 'generica', regra: null };
     const confirmada = varianteConfirmada(nomePeca);
