@@ -13,7 +13,7 @@
 // =============================================
 
 // Preencher com a URL do coletor (ex.: Cloudflare Worker) quando existir.
-const TELEMETRIA_ENDPOINT = '';
+const TELEMETRIA_ENDPOINT = 'https://autogestaox-telemetria.welberty-virissimo.workers.dev';
 const TELEMETRIA_VERSAO_APP = '2026.12';
 
 const _TELEMETRIA_CHAVES_PERMITIDAS = [
