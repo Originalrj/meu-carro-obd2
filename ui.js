@@ -3122,15 +3122,132 @@ const BANCO_PECAS = {
         label: "Acessórios",
         subs: {
             "Scanner OBD2": [
-                { id: "p46", nome: "Scanner OBD2 ELM327 Bluetooth", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 120 }
+                { id: "p46", nome: "Scanner OBD2 ELM327 Bluetooth", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 120 },
+                { id: "p68", nome: "Calotas (Jogo)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 60 },
+                { id: "p69", nome: "Parafusos de Roda (Jogo)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 120 },
+                { id: "p70", nome: "Bateria da Chave/Controle", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 24 },
+                { id: "p71", nome: "Buzina", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 96 },
+                { id: "p72", nome: "Fusíveis e Relés (Kit)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 60 }
+            ]
+        }
+    },
+    "lataria": {
+        label: "Lataria e Vidros",
+        subs: {
+            "Exterior": [
+                { id: "p52", nome: "Retrovisor Externo (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 120 },
+                { id: "p53", nome: "Para-choque Dianteiro", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
+                { id: "p54", nome: "Para-choque Traseiro", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
+                { id: "p55", nome: "Grade Dianteira", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
+                { id: "p56", nome: "Maçaneta Externa", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 120 },
+                { id: "p57", nome: "Palheta Traseira", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 12 }
+            ],
+            "Vidros": [
+                { id: "p58", nome: "Para-brisa", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 120 },
+                { id: "p59", nome: "Vidro Lateral", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 120 },
+                { id: "p60", nome: "Vidro Traseiro (Vigia)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 120 },
+                { id: "p61", nome: "Máquina de Vidro Elétrico", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 96 }
+            ],
+            "Interior": [
+                { id: "p62", nome: "Tapetes (Jogo)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 36 },
+                { id: "p63", nome: "Capas de Banco (Jogo)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 48 },
+                { id: "p64", nome: "Capa de Volante", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 36 }
+            ]
+        }
+    },
+    "arcondicionado": {
+        label: "Ar-condicionado",
+        subs: {
+            "Ar-condicionado": [
+                { id: "p65", nome: "Compressor do Ar-condicionado", vidaUtilKm: 150000, prioridade: "Média" },
+                { id: "p66", nome: "Recarga de Gás do Ar-condicionado", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 24 },
+                { id: "p67", nome: "Condensador do Ar-condicionado", vidaUtilKm: 150000, prioridade: "Baixa" }
             ]
         }
     }
 };
 
+
+// Itens que faltavam no catalogo (auditoria 31/12/2026)
+BANCO_PECAS.motor.subs["Resfriamento"].push(
+    { id: "p73", nome: "Radiador", vidaUtilKm: 150000, prioridade: "Alta" },
+    { id: "p74", nome: "Ventoinha do Radiador", vidaUtilKm: 120000, prioridade: "Alta" },
+    { id: "p75", nome: "Mangueiras do Radiador (Jogo)", vidaUtilKm: 100000, prioridade: "Média" },
+    { id: "p76", nome: "Reservatório de Expansão", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 96 }
+);
+BANCO_PECAS.motor.subs["Óleo e Lubrificação"].push(
+    { id: "p77", nome: "Junta da Tampa de Válvulas", vidaUtilKm: 80000, prioridade: "Média" },
+    { id: "p78", nome: "Coxim do Motor", vidaUtilKm: 100000, prioridade: "Média" },
+    { id: "p79", nome: "Coxim do Câmbio", vidaUtilKm: 100000, prioridade: "Média" }
+);
+BANCO_PECAS.ignicao.subs["Sensores"].push(
+    { id: "p80", nome: "Bomba de Combustível", vidaUtilKm: 120000, prioridade: "Alta" },
+    { id: "p81", nome: "Bicos Injetores (Jogo)", vidaUtilKm: 150000, prioridade: "Média" },
+    { id: "p82", nome: "Corpo de Borboleta (TBI)", vidaUtilKm: 150000, prioridade: "Média" }
+);
+BANCO_PECAS.suspensao.subs["Amortecedores"].push(
+    { id: "p83", nome: "Bandeja de Suspensão (Par)", vidaUtilKm: 80000, prioridade: "Alta" },
+    { id: "p84", nome: "Bieletas da Barra Estabilizadora", vidaUtilKm: 60000, prioridade: "Média" },
+    { id: "p85", nome: "Rolamento de Roda (Par)", vidaUtilKm: 100000, prioridade: "Alta" },
+    { id: "p86", nome: "Junta Homocinética", vidaUtilKm: 100000, prioridade: "Alta" }
+);
+BANCO_PECAS.suspensao.subs["Direção"].push(
+    { id: "p87", nome: "Caixa de Direção", vidaUtilKm: 150000, prioridade: "Alta" }
+);
+BANCO_PECAS.freios.subs["Fluido e Mangueiras"].push(
+    { id: "p88", nome: "Pinça de Freio", vidaUtilKm: 150000, prioridade: "Alta" },
+    { id: "p89", nome: "Cilindro Mestre de Freio", vidaUtilKm: 150000, prioridade: "Alta" },
+    { id: "p90", nome: "Servo-freio (Hidrovácuo)", vidaUtilKm: 150000, prioridade: "Alta" }
+);
+BANCO_PECAS.motor.subs["Correias"].push(
+    { id: "p91", nome: "Catalisador", vidaUtilKm: 150000, prioridade: "Média" },
+    { id: "p92", nome: "Silencioso do Escapamento", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 60 }
+);
+
 // Descrição e faixa de preço de referência por peça (valores aproximados de
 // mercado, só para o usuário ter noção — preço real é o da loja).
 const INFO_PECAS = {
+    "Retrovisor Externo (Par)": ["Confira lado, se é elétrico e se tem seta embutida.", "R$ 120–700"],
+    "Para-choque Dianteiro": ["Peça de lataria/plástico. Confira ano e se vem com furos de sensor.", "R$ 250–1.200"],
+    "Para-choque Traseiro": ["Confira ano e furos de sensor de ré.", "R$ 250–1.200"],
+    "Grade Dianteira": ["Confira o ano/modelo exato, muda muito entre gerações.", "R$ 120–600"],
+    "Maçaneta Externa": ["Confira lado e se é com ou sem furo de chave.", "R$ 60–300"],
+    "Palheta Traseira": ["Hatch/SUV. Meça o tamanho da atual.", "R$ 25–70"],
+    "Para-brisa": ["Troca exige colagem profissional. Confira se tem sensor de chuva.", "R$ 600–2.500"],
+    "Vidro Lateral": ["Confira lado e posição (dianteiro/traseiro).", "R$ 200–800"],
+    "Vidro Traseiro (Vigia)": ["Confira se tem desembaçador e antena embutida.", "R$ 400–1.500"],
+    "Máquina de Vidro Elétrico": ["Vidro que não sobe/desce. Confira lado e porta.", "R$ 150–600"],
+    "Tapetes (Jogo)": ["Confira o formato do assoalho do seu modelo.", "R$ 60–250"],
+    "Capas de Banco (Jogo)": ["Confira compatibilidade com airbag lateral, se tiver.", "R$ 150–600"],
+    "Capa de Volante": ["Meça o diâmetro do volante.", "R$ 30–120"],
+    "Compressor do Ar-condicionado": ["Peça cara; confirme diagnóstico antes de trocar.", "R$ 900–3.000"],
+    "Recarga de Gás do Ar-condicionado": ["Se perdeu gás, tem vazamento — recarregar sem consertar volta a falhar.", "R$ 150–400"],
+    "Condensador do Ar-condicionado": ["Radiador do ar, na frente do carro. Furo por pedra é comum.", "R$ 400–1.200"],
+    "Calotas (Jogo)": ["Confira o aro (13, 14, 15...).", "R$ 60–200"],
+    "Parafusos de Roda (Jogo)": ["Confira rosca e comprimento do seu carro.", "R$ 40–150"],
+    "Bateria da Chave/Controle": ["Geralmente CR2032. Confira a da sua chave.", "R$ 10–35"],
+    "Buzina": ["Confira voltagem e conector.", "R$ 40–150"],
+    "Fusíveis e Relés (Kit)": ["Kit de emergência para o porta-luvas.", "R$ 25–80"],
+    "Radiador": ["Vazamento ou entupimento causa superaquecimento.", "R$ 350–1.200"],
+    "Ventoinha do Radiador": ["Se não arma, o carro ferve no trânsito.", "R$ 250–900"],
+    "Mangueiras do Radiador (Jogo)": ["Ressecadas estouram e vazam todo o fluido.", "R$ 120–450"],
+    "Reservatório de Expansão": ["Trincado vaza e baixa o nível.", "R$ 80–300"],
+    "Junta da Tampa de Válvulas": ["Vazamento de óleo por cima do motor.", "R$ 40–180"],
+    "Coxim do Motor": ["Vibração e tranco ao arrancar são sinais.", "R$ 120–500"],
+    "Coxim do Câmbio": ["Tranco nas trocas de marcha.", "R$ 100–450"],
+    "Bomba de Combustível": ["Falha causa engasgo e carro que não pega.", "R$ 250–900"],
+    "Bicos Injetores (Jogo)": ["Entupidos causam falha e consumo alto.", "R$ 400–1.500"],
+    "Corpo de Borboleta (TBI)": ["Marcha lenta irregular pode ser sujeira — limpe antes de trocar.", "R$ 350–1.200"],
+    "Bandeja de Suspensão (Par)": ["Folga causa barulho e desgaste de pneu.", "R$ 300–900"],
+    "Bieletas da Barra Estabilizadora": ["Barulho seco em buraco é sinal clássico.", "R$ 80–300"],
+    "Rolamento de Roda (Par)": ["Zumbido que aumenta com a velocidade.", "R$ 200–700"],
+    "Junta Homocinética": ["Estalo ao virar o volante todo.", "R$ 200–700"],
+    "Caixa de Direção": ["Folga ou vazamento. Confirme diagnóstico.", "R$ 800–3.000"],
+    "Pinça de Freio": ["Travada desgasta a pastilha de um lado só.", "R$ 250–900"],
+    "Cilindro Mestre de Freio": ["Pedal que afunda devagar é sinal.", "R$ 250–800"],
+    "Servo-freio (Hidrovácuo)": ["Pedal duro e pesado.", "R$ 350–1.200"],
+    "Catalisador": ["Roubo é comum; falha acende a luz da injeção (P0420).", "R$ 700–3.500"],
+    "Silencioso do Escapamento": ["Furo aumenta barulho e pode reprovar em vistoria.", "R$ 250–900"],
     "Farol Dianteiro (Par)": ["Conjunto do farol. Troca por quebra, amarelamento ou entrada de água. Confira o lado e o tipo de lâmpada.", "R$ 250–1.500"],
     "Lanterna Traseira (Par)": ["Conjunto da lanterna traseira. Confira o lado e se é com LED ou lâmpada comum.", "R$ 150–900"],
     "Lâmpadas do Farol (Par)": ["Baixo/alto. Confira o soquete do seu carro (H4, H7, H11...) no manual antes de comprar.", "R$ 30–180"],
