@@ -3109,7 +3109,12 @@ const BANCO_PECAS = {
             ],
             "Iluminação": [
                 { id: "p40", nome: "Farol Dianteiro (Par)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
-                { id: "p41", nome: "Lâmpadas do Farol (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 24 }
+                { id: "p47", nome: "Lanterna Traseira (Par)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 120 },
+                { id: "p41", nome: "Lâmpadas do Farol (Par)", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 24 },
+                { id: "p48", nome: "Lâmpadas da Lanterna/Freio (Par)", vidaUtilKm: 0, prioridade: "Alta", vidaUtilMeses: 24 },
+                { id: "p49", nome: "Lâmpadas de Seta (Par)", vidaUtilKm: 0, prioridade: "Média", vidaUtilMeses: 36 },
+                { id: "p50", nome: "Lâmpadas de Ré e Placa", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 36 },
+                { id: "p51", nome: "Farol de Neblina/Milha (Par)", vidaUtilKm: 0, prioridade: "Baixa", vidaUtilMeses: 60 }
             ]
         }
     },
@@ -3126,6 +3131,13 @@ const BANCO_PECAS = {
 // Descrição e faixa de preço de referência por peça (valores aproximados de
 // mercado, só para o usuário ter noção — preço real é o da loja).
 const INFO_PECAS = {
+    "Farol Dianteiro (Par)": ["Conjunto do farol. Troca por quebra, amarelamento ou entrada de água. Confira o lado e o tipo de lâmpada.", "R$ 250–1.500"],
+    "Lanterna Traseira (Par)": ["Conjunto da lanterna traseira. Confira o lado e se é com LED ou lâmpada comum.", "R$ 150–900"],
+    "Lâmpadas do Farol (Par)": ["Baixo/alto. Confira o soquete do seu carro (H4, H7, H11...) no manual antes de comprar.", "R$ 30–180"],
+    "Lâmpadas da Lanterna/Freio (Par)": ["Dois polos na maioria dos carros. Queimada rende multa e risco de batida traseira.", "R$ 15–60"],
+    "Lâmpadas de Seta (Par)": ["Dianteira e traseira, geralmente âmbar. Confira o soquete.", "R$ 15–50"],
+    "Lâmpadas de Ré e Placa": ["Pequenas, tipo pingo na maioria. Placa apagada também é multa.", "R$ 10–40"],
+    "Farol de Neblina/Milha (Par)": ["Conjunto ou lâmpada, conforme o carro. Nem todo modelo tem de fábrica.", "R$ 120–600"],
     "Scanner OBD2 ELM327 Bluetooth": ["O azulzinho que todo mundo usa. Pluga na tomada OBD2 embaixo do painel e conecta no celular. Prefira Bluetooth 4.0 (BLE), que funciona em Android e iPhone.", "R$ 25–70"],
     "Filtro de Óleo": ["Troca junto com o óleo. Filtro saturado força a bomba e suja o óleo novo.", "R$ 20–60"],
     "Filtro de Ar do Motor": ["Ar limpo para a mistura. Sujo aumenta consumo e perde força.", "R$ 30–90"],
