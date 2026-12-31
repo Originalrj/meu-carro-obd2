@@ -3436,11 +3436,9 @@ function renderizarCatalogoInteligente() {
 }
 
 function adicionarPecaComPreco(nome, prioridade) {
+    // O + manda direto para a Sacola, sem pedir preco.
     if (listaNecessidades.some(item => item.nome === nome)) return;
-    const precoStr = prompt(`Preço estimado para ${nome}:`, '');
-    if (precoStr === null) return;
-    const preco = Math.max(0, parseMoedaBR(precoStr) || 0);
-    listaNecessidades.push({ nome, motivo: 'Seleção Manual', preco, prioridade, vidaUtilPct: 85 });
+    listaNecessidades.push({ nome, motivo: 'Seleção Manual', preco: 0, prioridade, vidaUtilPct: 85 });
     localStorage.setItem(chaveV("lista_necessidades"), JSON.stringify(listaNecessidades));
     showToast(`${nome} adicionado à Sacola!`, "success");
     renderizarCatalogoInteligente();
