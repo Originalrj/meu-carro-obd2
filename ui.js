@@ -4030,27 +4030,44 @@ function _normANP(s) {
     return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/\s+/g, ' ').trim().toUpperCase();
 }
-async function carregarPrecosANP() {
-    if (precosANP) return precosANP;
-    try {
-        const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
-        if (cache && cache.dados && (Date.now() - cache.t) < 24 * 60 * 60 * 1000) {
-            precosANP = cache.dados;
-            return precosANP;
+let _promessaANP = null;
+async function carregarPrecosANP(forcar) {
+    if (precosANP && !forcar) return precosANP;
+    if (_promessaANP && !forcar) return _promessaANP;
+    _promessaANP = (async () => {
+        if (!forcar) {
+            try {
+                const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
+                if (cache && cache.dados && (Date.now() - cache.t) < 24 * 60 * 60 * 1000) {
+                    precosANP = cache.dados;
+                    return precosANP;
+                }
+            } catch (e) {}
         }
-    } catch (e) {}
-    try {
-        const resp = await fetchComTimeout('precos_anp.json', {}, 10000);
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        precosANP = await resp.json();
-        try { localStorage.setItem('geox_precos_anp', JSON.stringify({ t: Date.now(), dados: precosANP })); } catch (e) {}
-    } catch (e) {
         try {
-            const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
-            if (cache && cache.dados) precosANP = cache.dados;
-        } catch (e2) {}
+            const resp = await fetchComTimeout('precos_anp.json', { cache: 'no-store' }, 10000);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const dados = await resp.json();
+            if (!dados || (!dados.precos && !dados.brasil)) throw new Error('JSON ANP inválido');
+            precosANP = dados;
+            try { localStorage.setItem('geox_precos_anp', JSON.stringify({ t: Date.now(), dados: precosANP })); } catch (e) {}
+            return precosANP;
+        } catch (e) {
+            try {
+                const cache = JSON.parse(localStorage.getItem('geox_precos_anp') || 'null');
+                if (cache && cache.dados && !precosANP) precosANP = cache.dados;
+            } catch (e2) {}
+            // Em refresh manual forçado, retorna null para o chamador avisar que usou cache local.
+            return forcar ? null : precosANP;
+        }
+    })();
+    try {
+        const r = await _promessaANP;
+        try { renderizarResumoANPCard(); } catch (e) {}
+        return r;
+    } finally {
+        _promessaANP = null;
     }
-    return precosANP;
 }
 async function identificarMunicipioANP(lat, lng) {
     try {
@@ -4239,6 +4256,7 @@ function focarPosto(i) {
 }
 
 function renderizarListaPostos(postos) {
+    try { renderizarResumoANPCard(); } catch (e) {}
     const el = document.getElementById('postos-info');
     if (!el) return;
     if (!postos.length) {
@@ -4659,4 +4677,386 @@ document.addEventListener('DOMContentLoaded', () => {
     renderizarEconomia();
     renderizarLembretes();
     verificarNotificarManutencoes();
+});
+
+// ==========================================
+// ANP: RESUMO NO TOPO + ATUALIZAÇÃO MANUAL
+// ==========================================
+function renderizarResumoANPCard() {
+    const el = document.getElementById('anp-resumo-card');
+    if (!el) return;
+    const ref = referenciaPrecosANP();
+    if (!ref) {
+        el.innerHTML = '<span style="color:#94a3b8;">Sem dados ANP locais. Toque em Atualizar ANP com internet.</span>';
+        return;
+    }
+    const fmt = (x) => 'R$ ' + Number(x).toFixed(2).replace('.', ',');
+    const itens = PRODUTOS_ANP.filter(([c]) => ref.precos[c]).slice(0, 4);
+    const nivelTxt = ref.nivel === 'municipio' ? 'município' : (ref.nivel === 'estado' ? 'estado' : 'Brasil');
+    el.innerHTML = `
+        <div style="color:#cbd5e1; margin-bottom:3px;">
+            <strong style="color:var(--accent);">${escapeHtml(ref.rotulo)}</strong>
+            <span style="color:#64748b;">· ${formatarSemanaANP(ref.semana)} · nível ${nivelTxt}</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px 10px;">
+            ${itens.map(([c, r]) => `<span><span style="color:#94a3b8;">${escapeHtml(r.replace(' comum', ''))}:</span> <strong style="color:#86efac;">${fmt(ref.precos[c][0])}</strong><span style="color:#64748b; font-size:8px;"> (${fmt(ref.precos[c][1])}–${fmt(ref.precos[c][2])})</span></span>`).join('')}
+        </div>
+        <div style="font-size:8px; color:#64748b; margin-top:4px;">Média/faixa semanal da ANP (${nivelTxt}), só como indicação — não é o preço ao vivo deste posto.</div>`;
+}
+
+async function atualizarPrecosANPManual() {
+    const btn = document.getElementById('btn-atualizar-anp');
+    const semanaAntes = precosANP && precosANP.semanaFim;
+    const geradoAntes = precosANP && precosANP.geradoEm;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Atualizando...'; }
+    const elResumo = document.getElementById('anp-resumo-card');
+    try {
+        const baixou = await carregarPrecosANP(true);
+        // Busca postos para detectar a cidade atual do usuário, se ainda não definida.
+        if (baixou && !municipioAtualANP && navigator.geolocation) {
+            try {
+                await new Promise((resolve) => {
+                    navigator.geolocation.getCurrentPosition(async (pos) => {
+                        try { await identificarMunicipioANP(pos.coords.latitude, pos.coords.longitude); } catch (e) {}
+                        resolve();
+                    }, () => resolve(), { timeout: 6000, maximumAge: 300000 });
+                });
+            } catch (e) {}
+        }
+        renderizarResumoANPCard();
+        if (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos) && postosProximos.length) {
+            renderizarListaPostos(postosProximos);
+        }
+        if (baixou) {
+            if (typeof renderizarEconomia === 'function') renderizarEconomia();
+            const mudou = (baixou.semanaFim !== semanaAntes) || (baixou.geradoEm !== geradoAntes);
+            showToast(
+                `ANP atualizada: ${formatarSemanaANP({ inicio: baixou.semanaInicio, fim: baixou.semanaFim })}.` + (mudou ? ' Nova referência publicada!' : ''),
+                'success'
+            );
+        } else {
+            showToast('Sem conexão com a ANP agora. Mantendo a referência salva no aparelho.', 'warning');
+        }
+    } catch (e) {
+        if (elResumo && !precosANP) elResumo.innerHTML = '<span style="color:#fca5a5;">Falha ao atualizar a ANP. Verifique a conexão.</span>';
+        showToast('Falha ao atualizar a ANP. Verifique a conexão.', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-rotate"></i> Atualizar ANP'; }
+    }
+}
+
+// ==========================================
+// ALERTA: PAROU NO POSTO POR MAIS DE 10s
+// ==========================================
+// Funciona enquanto o app/PWA estiver aberto. Não inventa preço: mostra o
+// último preço registrado pelo usuário e, separadamente, a média semanal ANP.
+const ALERTA_POSTO_CFG = {
+    raioMetros: 90,
+    velocidadeParadoMps: 1.5,
+    tempoParadoMs: 10000,
+    cooldownMs: 30 * 60 * 1000,
+    precisaoMaxMetros: 150,
+    maxIdadePosMs: 20000
+};
+let _alertaPostoAtivo = false;
+let _alertaPostoWatchId = null;
+let _alertaPostoTimer = null;
+let _alertaPostoParadoDesde = null;
+let _alertaPostoUltimoStationId = null;
+let _alertaPostoCooldown = {};
+let _alertaPostoUltimaPos = null;
+let _alertaPosAnterior = null;
+let _alertaPostoModalAberto = false;
+let _alertaPostoTentouCarregar = false;
+
+function _alertaPostoSetStatus(msg, cor) {
+    const el = document.getElementById('alerta-posto-status');
+    if (!el) return;
+    el.style.color = cor || '#64748b';
+    el.textContent = msg || '';
+}
+
+function _carregarCooldownPosto() {
+    try { _alertaPostoCooldown = JSON.parse(localStorage.getItem('geox_alerta_posto_cooldown') || '{}') || {}; }
+    catch (e) { _alertaPostoCooldown = {}; }
+}
+
+function _podeNotificarPosto(stationId) {
+    const t = _alertaPostoCooldown[stationId] || 0;
+    return (Date.now() - t) > ALERTA_POSTO_CFG.cooldownMs;
+}
+
+function _marcarCooldownPosto(stationId) {
+    _alertaPostoCooldown[stationId] = Date.now();
+    try { localStorage.setItem('geox_alerta_posto_cooldown', JSON.stringify(_alertaPostoCooldown)); } catch (e) {}
+}
+
+function _stationIdPosto(p) {
+    return String((p && (p.id || p.osmId)) || ((p && p.nome) + '|' + (p && p.lat) + '|' + (p && p.lng)));
+}
+
+function _postoMaisProximoDaPosicao(lat, lng) {
+    let melhor = null;
+    let melhorDist = Infinity;
+    const lista = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos : [];
+    for (const p of lista) {
+        if (!p || p.lat == null || p.lng == null) continue;
+        const d = distanciaMetros(lat, lng, p.lat, p.lng);
+        if (d < melhorDist) { melhorDist = d; melhor = p; }
+    }
+    if ((!melhor || melhorDist > ALERTA_POSTO_CFG.raioMetros) && typeof abastecimentos !== 'undefined' && Array.isArray(abastecimentos)) {
+        for (const a of abastecimentos) {
+            if (!a || !a.geo || a.geo.lat == null || a.geo.lng == null) continue;
+            const d = distanciaMetros(lat, lng, a.geo.lat, a.geo.lng);
+            if (d < melhorDist) {
+                melhorDist = d;
+                melhor = { nome: a.posto || 'Posto salvo', marca: a.marca || a.bandeira || '', lat: a.geo.lat, lng: a.geo.lng };
+            }
+        }
+    }
+    return melhor ? { posto: melhor, dist: melhorDist } : null;
+}
+
+async function toggleAlertaParadaPosto(ativo) {
+    _carregarCooldownPosto();
+    const chk = document.getElementById('chk-alerta-posto');
+    if (!ativo) {
+        pararAlertaParadaPosto('Alerta de posto desligado.');
+        try { localStorage.setItem('geox_alerta_posto_ativo', '0'); } catch (e) {}
+        return;
+    }
+    if (!navigator.geolocation) {
+        showToast('Geolocalização não disponível neste navegador.', 'error');
+        if (chk) chk.checked = false;
+        return;
+    }
+    if ('Notification' in window && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (e) {}
+    }
+    iniciarAlertaParadaPosto();
+    try { localStorage.setItem('geox_alerta_posto_ativo', '1'); } catch (e) {}
+}
+
+function iniciarAlertaParadaPosto() {
+    if (_alertaPostoWatchId != null || !navigator.geolocation) return;
+    _alertaPostoAtivo = true;
+    _alertaPostoParadoDesde = null;
+    _alertaPostoUltimoStationId = null;
+    _alertaPostoTentouCarregar = false;
+    _alertaPostoSetStatus('Monitorando: aviso se você ficar parado no posto por mais de 10s.', '#86efac');
+    _alertaPostoWatchId = navigator.geolocation.watchPosition(_onAlertaPostoPosicao, (err) => {
+        _alertaPostoSetStatus('Sem acesso à localização para o alerta de posto. Verifique a permissão do GPS.', '#fca5a5');
+        console.warn('alerta posto geo erro', err);
+    }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 });
+    // GPS parado pode não gerar novos eventos: o timer garante contar os 10s.
+    if (_alertaPostoTimer == null) _alertaPostoTimer = setInterval(_avaliarAlertaPosto, 1000);
+}
+
+function pararAlertaParadaPosto(msg) {
+    _alertaPostoAtivo = false;
+    if (_alertaPostoWatchId != null && navigator.geolocation) {
+        try { navigator.geolocation.clearWatch(_alertaPostoWatchId); } catch (e) {}
+    }
+    _alertaPostoWatchId = null;
+    if (_alertaPostoTimer != null) { clearInterval(_alertaPostoTimer); _alertaPostoTimer = null; }
+    _alertaPostoParadoDesde = null;
+    _alertaPostoUltimoStationId = null;
+    _alertaPostoUltimaPos = null;
+    _alertaPosAnterior = null;
+    _alertaPostoSetStatus(msg || 'Alerta desligado.', '#64748b');
+}
+
+function _onAlertaPostoPosicao(pos) {
+    if (!_alertaPostoAtivo) return;
+    _alertaPostoUltimaPos = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        speed: (typeof pos.coords.speed === 'number' && !isNaN(pos.coords.speed)) ? pos.coords.speed : null,
+        acc: pos.coords.accuracy || 999,
+        t: Date.now()
+    };
+    // Se o usuário ativou fora da aba do mapa e ainda não há postos carregados, busca uma vez.
+    if (!_alertaPostoTentouCarregar && typeof postosProximos !== 'undefined' && postosProximos.length === 0) {
+        _alertaPostoTentouCarregar = true;
+        try {
+            carregarPostosEmLocal(_alertaPostoUltimaPos.lat, _alertaPostoUltimaPos.lng, 2000, document.getElementById('postos-info'), false);
+        } catch (e) {}
+    }
+    _avaliarAlertaPosto();
+}
+
+function _avaliarAlertaPosto() {
+    if (!_alertaPostoAtivo || !_alertaPostoUltimaPos) return;
+    if (Date.now() - _alertaPostoUltimaPos.t > ALERTA_POSTO_CFG.maxIdadePosMs) {
+        _alertaPostoSetStatus('Aguardando sinal de GPS...', '#fbbf24');
+        return;
+    }
+    const { lat, lng, speed, acc } = _alertaPostoUltimaPos;
+    if (acc > ALERTA_POSTO_CFG.precisaoMaxMetros) {
+        _alertaPostoSetStatus('GPS com precisão baixa; aguardando sinal melhor...', '#fbbf24');
+        return;
+    }
+
+    const prox = _postoMaisProximoDaPosicao(lat, lng);
+    if (!prox || prox.dist > ALERTA_POSTO_CFG.raioMetros) {
+        _alertaPostoParadoDesde = null;
+        _alertaPostoUltimoStationId = null;
+        _alertaPosAnterior = null;
+        _alertaPostoSetStatus(
+            prox ? `Posto mais próximo a ${Math.round(prox.dist)} m. Aproxime-se ao posto para ativar o alerta.`
+                 : 'Nenhum posto mapeado perto. Aguarde buscar postos ou pesquise no mapa.',
+            '#64748b'
+        );
+        return;
+    }
+
+    const stationId = _stationIdPosto(prox.posto);
+    const parado = (speed != null) ? (speed <= ALERTA_POSTO_CFG.velocidadeParadoMps) : _movimentoPequeno(lat, lng);
+    if (!parado) {
+        _alertaPostoParadoDesde = null;
+        _alertaPostoUltimoStationId = stationId;
+        _alertaPostoSetStatus(`Perto de ${prox.posto.nome} (${Math.round(prox.dist)} m), mas em movimento.`, '#94a3b8');
+        return;
+    }
+
+    if (_alertaPostoUltimoStationId !== stationId) {
+        _alertaPostoUltimoStationId = stationId;
+        _alertaPostoParadoDesde = Date.now();
+    }
+    if (!_alertaPostoParadoDesde) _alertaPostoParadoDesde = Date.now();
+    const elapsed = Date.now() - _alertaPostoParadoDesde;
+    const faltam = Math.ceil((ALERTA_POSTO_CFG.tempoParadoMs - elapsed) / 1000);
+
+    if (elapsed < ALERTA_POSTO_CFG.tempoParadoMs) {
+        _alertaPostoSetStatus(`Parado perto de ${prox.posto.nome} (${Math.round(prox.dist)} m). Pergunto em ${Math.max(0, faltam)}s...`, '#fbbf24');
+        return;
+    }
+    if (_alertaPostoModalAberto) return;
+    if (!_podeNotificarPosto(stationId)) {
+        _alertaPostoSetStatus(`Você está em ${prox.posto.nome}. Já perguntei nos últimos 30 min.`, '#64748b');
+        return;
+    }
+
+    _marcarCooldownPosto(stationId);
+    _alertaPostoParadoDesde = null;
+    dispararAlertaPrecoPosto(prox.posto, prox.dist);
+}
+
+function _movimentoPequeno(lat, lng) {
+    const agora = { lat, lng, t: Date.now() };
+    if (!_alertaPosAnterior) { _alertaPosAnterior = agora; return true; }
+    const d = distanciaMetros(_alertaPosAnterior.lat, _alertaPosAnterior.lng, lat, lng);
+    const dt = (agora.t - _alertaPosAnterior.t) / 1000;
+    _alertaPosAnterior = agora;
+    const vel = dt > 0 ? (d / dt) : 0;
+    return vel <= ALERTA_POSTO_CFG.velocidadeParadoMps;
+}
+
+async function dispararAlertaPrecoPosto(posto, dist) {
+    if (_alertaPostoModalAberto) return;
+    _alertaPostoModalAberto = true;
+    try {
+        if (posto.lat != null && posto.lng != null) {
+            try { await identificarMunicipioANP(posto.lat, posto.lng); } catch (e) {}
+        }
+        await carregarPrecosANP();
+    } catch (e) {}
+
+    const ultimo = (typeof ultimoPrecoRegistradoPosto === 'function') ? ultimoPrecoRegistradoPosto(posto) : null;
+    const anp = (typeof precoReferenciaAtualANP === 'function') ? precoReferenciaAtualANP() : null;
+    const corpoNotif = ultimo
+        ? `${posto.nome}: seu último preço foi ${formatarPrecoPosto(ultimo)}. Toque para confirmar.`
+        : `${posto.nome}: confirme se o preço na bomba mudou.`;
+
+    try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+            const n = new Notification('AutoGestão X - Preço do posto', {
+                body: corpoNotif,
+                tag: 'posto-preco',
+                renotify: true
+            });
+            n.onclick = () => {
+                try { window.focus(); } catch (e) {}
+                if (!document.getElementById('modal-confirm-preco-posto') && _alertaPostoModalAberto) {
+                    mostrarModalConfirmacaoPrecoPosto(posto, dist, ultimo, anp);
+                }
+            };
+        }
+    } catch (e) {}
+
+    mostrarModalConfirmacaoPrecoPosto(posto, dist, ultimo, anp);
+}
+
+function mostrarModalConfirmacaoPrecoPosto(posto, dist, ultimo, anp) {
+    const existente = document.getElementById('modal-confirm-preco-posto');
+    if (existente) existente.remove();
+    const fmt = (x) => 'R$ ' + Number(x).toFixed(2).replace('.', ',');
+    const ultimoHtml = ultimo
+        ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:rgba(34,197,94,0.08); border:1px solid rgba(34,197,94,0.2); font-size:11px; color:#bbf7d0;">
+             <strong>${ultimo.tipo === 'bandeira' ? 'Último preço da bandeira' : 'Seu último preço aqui'}:</strong> ${formatarPrecoPosto(ultimo)}
+           </div>`
+        : '<div style="margin-top:8px; font-size:11px; color:#94a3b8;">Você ainda não registrou preço neste posto.</div>';
+    const anpHtml = anp
+        ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:rgba(0,242,255,0.06); border:1px solid rgba(0,242,255,0.18); font-size:11px; color:#cbd5e1;">
+             <strong style="color:var(--accent);">Indicação ANP (${escapeHtml(anp.ref.rotulo)}):</strong>
+             ${fmt(anp.media)} <span style="color:#94a3b8;">(${fmt(anp.min)}–${fmt(anp.max)})</span>
+             <div style="font-size:8px; color:#64748b; margin-top:3px;">${formatarSemanaANP(anp.ref.semana)} · média semanal por região, não é o preço deste posto.</div>
+           </div>`
+        : '';
+
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'modal-confirm-preco-posto';
+    modal.innerHTML = `
+        <div class="modal-content glass-card" style="max-width:420px; padding:20px;">
+            <div style="font-size:9px; color:var(--warning); text-transform:uppercase; font-weight:800; letter-spacing:1px;"><i class="fas fa-gas-pump"></i> Parado no posto há mais de 10s</div>
+            <h4 style="margin:6px 0 4px; color:#fff;">${escapeHtml(posto.nome || 'Posto')}</h4>
+            ${posto.marca ? `<div>${badgeBandeiraHtml(posto.marca, true)}</div>` : ''}
+            <div style="font-size:9px; color:#94a3b8; margin-top:4px;">Distância estimada: ~${Math.round(dist)} m</div>
+            ${ultimoHtml}
+            ${anpHtml}
+            <div style="margin-top:12px; font-size:12px; color:#e5e7eb;">O preço ainda é o mesmo?</div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px;">
+                <button id="btn-preco-mesmo" class="btn-main" style="padding:10px; font-size:11px;">Mesmo preço</button>
+                <button id="btn-preco-atualizar" class="btn-main" style="padding:10px; font-size:11px; background:rgba(34,197,94,0.15); border:1px solid rgba(34,197,94,0.4);">Atualizar preço</button>
+            </div>
+            <button id="btn-preco-depois" style="width:100%; margin-top:8px; background:none; border:none; color:#94a3b8; font-size:11px; padding:8px; cursor:pointer;">Agora não</button>
+        </div>`;
+    document.body.appendChild(modal);
+
+    const fechar = () => { modal.remove(); _alertaPostoModalAberto = false; };
+    modal.querySelector('#btn-preco-depois').onclick = fechar;
+    modal.querySelector('#btn-preco-mesmo').onclick = () => {
+        try {
+            const chave = (typeof chaveV === 'function') ? chaveV('posto_confirmacoes') : 'car_posto_confirmacoes';
+            const arr = JSON.parse(localStorage.getItem(chave) || '[]');
+            const lista = Array.isArray(arr) ? arr : [];
+            lista.push({ posto: posto.nome || '', marca: posto.marca || '', data: new Date().toISOString(), tipo: 'mesmo_preco', preco: ultimo ? ultimo.preco : null });
+            while (lista.length > 200) lista.shift();
+            localStorage.setItem(chave, JSON.stringify(lista));
+        } catch (e) {}
+        showToast('Ok, preço confirmado como o mesmo.', 'success');
+        fechar();
+    };
+    modal.querySelector('#btn-preco-atualizar').onclick = () => {
+        fechar();
+        if (typeof registrarAbastecimentoManual === 'function') {
+            // Pré-preenche só o último preço real daquele posto; senão deixa em branco para informar o da bomba.
+            const precoSugerido = (ultimo && ultimo.tipo === 'posto') ? ultimo.preco : null;
+            registrarAbastecimentoManual({ posto: posto.nome || '', preco: precoSugerido });
+        } else {
+            showToast('Abra a tela de abastecimento para registrar o preço.', 'info');
+        }
+    };
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    try {
+        _carregarCooldownPosto();
+        const ativo = localStorage.getItem('geox_alerta_posto_ativo') === '1';
+        const chk = document.getElementById('chk-alerta-posto');
+        if (chk) chk.checked = ativo;
+        if (ativo) iniciarAlertaParadaPosto();
+        carregarPrecosANP(false).then(() => renderizarResumoANPCard()).catch(() => {});
+    } catch (e) { console.warn('init alerta posto', e); }
 });

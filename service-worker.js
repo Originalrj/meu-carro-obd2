@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autogestaox-v68';
+const CACHE_NAME = 'autogestaox-v69';
 
 // Arquivos do próprio app. Todos os scripts carregados pelo index.html precisam
 // estar aqui, senão o PWA abre offline sem uma parte das funcionalidades.
@@ -150,4 +150,16 @@ self.addEventListener('fetch', (event) => {
     if (ehCdnEstatica) {
         event.respondWith(cachePrimeiro(event));
     }
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((lista) => {
+            for (const client of lista) {
+                if ('focus' in client) return client.focus();
+            }
+            if (self.clients.openWindow) return self.clients.openWindow('./');
+        })
+    );
 });

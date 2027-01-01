@@ -7,3 +7,34 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+# --- segredos: NUNCA subir (cópias em Projetos\_privado-nao-subir) ---
+*.jks
+*.pfx
+*.p12
+*.pem
+*.key
+keystore/
+*Token*.txt
+*token*.txt
+*Secret*.txt
+*secret*.txt
+*Senha*.txt
+Api *.txt
+API *.txt
+# --- dependências / build ---
+.next/
+.nuxt/
+.gradle/
+build/
+dist/
+.firebase/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+*.jwlibrary
+local.properties
+logs/

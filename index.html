@@ -264,6 +264,19 @@
                 </div>
             </div>
             <div id="mapa-container" style="width:100%; height:45vh; border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,0.1);"></div>
+            <div class="glass-card" style="margin-top:10px; padding:10px 12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px;"><i class="fas fa-chart-line"></i> Preço indicativo ANP (semanal)</div>
+                    <button id="btn-atualizar-anp" class="btn-main" onclick="atualizarPrecosANPManual()" style="font-size:9px; padding:5px 10px;"><i class="fas fa-rotate"></i> Atualizar ANP</button>
+                </div>
+                <div id="anp-resumo-card" style="margin-top:6px; font-size:10px; color:#94a3b8;">Carregando referência ANP...</div>
+                <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                    <label style="font-size:10px; color:#cbd5e1; display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <input type="checkbox" id="chk-alerta-posto" onchange="toggleAlertaParadaPosto(this.checked)"> Avisar preço ao parar no posto (&gt;10s)
+                    </label>
+                    <div id="alerta-posto-status" style="margin-top:4px; font-size:9px; color:#64748b;"></div>
+                </div>
+            </div>
             <div id="postos-info" style="margin-top:10px;"></div>
             <div id="mapa-info" style="margin-top:10px;"></div>
         </div>
