@@ -138,6 +138,9 @@ function mostrarAssistenteConfig() {
     const modal = document.createElement('div');
     modal.className = 'modal-overlay';
     modal.id = 'modal-gdrive-setup';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Configurar Google Drive');
     modal.innerHTML = `
         <div class="modal-content glass-card" style="max-width:420px; max-height:85vh; overflow-y:auto;">
             <div style="text-align:center; margin-bottom:15px;">
@@ -470,7 +473,7 @@ function atualizarUIDrive() {
         btn.style.borderColor = 'rgba(255,255,255,0.1)';
         btn.style.color = 'var(--text)';
         if (btnSync) { btnSync.style.opacity = '0.5'; btnSync.style.pointerEvents = 'none'; }
-        if (status) { status.innerHTML = '<i class="fas fa-cloud" style="color:#64748b"></i> Não conectado'; status.style.color = '#64748b'; }
+        if (status) { status.innerHTML = '<i class="fas fa-cloud" style="color:#94a3b8"></i> Não conectado'; status.style.color = '#94a3b8'; }
     } else {
         btn.innerHTML = '<i class="fas fa-cog"></i> Configurar Google Drive';
         btn.style.borderColor = 'rgba(234,179,8,0.3)';

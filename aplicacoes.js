@@ -118,22 +118,11 @@ const APLICACOES_DISCO = [
     { marca: /renault/i, modelo: /captur/i, opcoes: [ { anos: [2017, 2024], motor: /1\.6/i, rotulo: 'Ventilado 269mm (1.6)', termo: 'disco freio dianteiro ventilado 269mm fremax bd4009' }, { anos: [2017, 2024], motor: /2\.0|1\.3/i, rotulo: 'Ventilado 280mm (2.0)', termo: 'disco freio dianteiro ventilado 280mm fremax bd4022' } ] },
     { marca: /fiat/i, modelo: /fiorino/i, opcoes: [ { anos: [2014, 2026], rotulo: 'Ventilado 257mm', termo: 'disco freio dianteiro ventilado 257mm fremax bd1650' } ] }
 ];
-// Retorna as opções de disco compatíveis com o veículo (ano + motor quando
-// o discriminador existe). 1 opção = certeza; várias = variação a confirmar.
-function opcoesDiscoVeiculo(veiculo) {
-    if (!veiculo) return null;
-    const base = APLICACOES_DISCO.find(a => a.marca.test(veiculo.marca || '') && a.modelo.test(veiculo.modelo || ''));
-    if (!base) return null;
-    const ano = parseInt(veiculo.ano, 10) || 0;
-    const motor = String(veiculo.motor || '') + ' ' + String(veiculo.modelo || '');
-    let opcoes = base.opcoes.filter(o => !ano || (ano >= o.anos[0] && ano <= o.anos[1]));
-    const comMotor = opcoes.filter(o => o.motor && o.motor.test(motor));
-    if (comMotor.length) opcoes = comMotor;
-    else if (opcoes.some(o => o.motor) && !String(veiculo.motor || '').trim()) {
-        // variação por motor e motor não informado: mantém todas p/ confirmar
-    }
-    return opcoes.length ? opcoes : null;
-}
+// Retorna as opções compatíveis com o veículo (ano + motor quando o
+// discriminador existe). 1 opção sem incerteza = certeza; várias ou
+// incerteza (ano/motor não informados) = variação a confirmar; motor
+// informado que não casa nenhuma opção = null (não indicar peça errada).
+function opcoesDiscoVeiculo(veiculo) { return _opcoesDaBase(APLICACOES_DISCO, veiculo); }
 
 // Pastilha dianteira — conferida em catálogos Cobreq/Syl/TRW (dez/2026).
 const APLICACOES_PASTILHA = [
@@ -240,17 +229,7 @@ const APLICACOES_PASTILHA = [
     { marca: /citroen|citroën/i, modelo: /cactus/i, opcoes: [ { anos: [2019, 2026], rotulo: 'Bosch/Girling Cobreq N-1168', termo: 'pastilha freio dianteira cobreq n-1168' } ] },
     { marca: /fiat/i, modelo: /fiorino/i, opcoes: [ { anos: [2014, 2026], rotulo: 'Teves Cobreq N-547 (confirme o pistão)', termo: 'pastilha freio dianteira teves cobreq n-547' } ] }
 ];
-function opcoesPastilhaVeiculo(veiculo) {
-    if (!veiculo) return null;
-    const base = APLICACOES_PASTILHA.find(a => a.marca.test(veiculo.marca || '') && a.modelo.test(veiculo.modelo || ''));
-    if (!base) return null;
-    const ano = parseInt(veiculo.ano, 10) || 0;
-    const motor = String(veiculo.motor || '') + ' ' + String(veiculo.modelo || '');
-    let opcoes = base.opcoes.filter(o => !ano || (ano >= o.anos[0] && ano <= o.anos[1]));
-    const comMotor = opcoes.filter(o => o.motor && o.motor.test(motor));
-    if (comMotor.length) opcoes = comMotor;
-    return opcoes.length ? opcoes : null;
-}
+function opcoesPastilhaVeiculo(veiculo) { return _opcoesDaBase(APLICACOES_PASTILHA, veiculo); }
 
 // Bateria — catálogos Moura/Heliar (dez/2026). Polo positivo à direita em
 // todos os casos abaixo; o que varia é Ah, caixa e tecnologia (EFB/AGM
@@ -437,14 +416,40 @@ const APLICACOES_CORREIA = [
 ];
 function _opcoesDaBase(base, veiculo) {
     if (!veiculo) return null;
-    const entrada = base.find(a => a.marca.test(veiculo.marca || '') && a.modelo.test(veiculo.modelo || ''));
-    if (!entrada) return null;
+    const candidatas = base.filter(a => a.marca.test(veiculo.marca || '') && a.modelo.test(veiculo.modelo || ''));
+    if (!candidatas.length) return null;
+    // Variante mais específica vence: "Onix Plus" casa /onix/ e
+    // /onix plus/ — a entrada própria (regex mais longo) é a certa.
+    const entrada = candidatas.slice().sort((a, b) => b.modelo.source.length - a.modelo.source.length)[0];
     const ano = parseInt(veiculo.ano, 10) || 0;
-    const motor = String(veiculo.motor || '') + ' ' + String(veiculo.modelo || '');
-    let opcoes = entrada.opcoes.filter(o => !ano || (ano >= o.anos[0] && ano <= o.anos[1]));
-    const comMotor = opcoes.filter(o => o.motor && o.motor.test(motor));
-    if (comMotor.length) opcoes = comMotor;
-    return opcoes.length ? opcoes : null;
+    const motorInformado = String(veiculo.motor || '').trim();
+    const motor = motorInformado + ' ' + String(veiculo.modelo || '');
+    const opcoesAno = ano ? entrada.opcoes.filter(o => ano >= o.anos[0] && ano <= o.anos[1]) : entrada.opcoes.slice();
+    if (!opcoesAno.length) return null; // ano fora da base: não indicar
+    // Opção sem discriminador de motor é genérica. Com discriminador, só
+    // entra se casa; regex negativa ("não é 2.2/RS") só discrimina com
+    // motor informado — sem motor, não confirma a variante "comum".
+    let opcoes;
+    if (motorInformado) {
+        opcoes = opcoesAno.filter(o => !o.motor || o.motor.test(motor));
+    } else {
+        // Sem motor: o modelo pode discriminar (ex.: "Polo GTS"); se não
+        // discrimina, todas as variantes de motor são possíveis.
+        const positivasModelo = opcoesAno.filter(o => o.motor &&
+            !o.motor.source.startsWith('^(?!') && o.motor.test(String(veiculo.modelo || '')));
+        opcoes = (positivasModelo.length && !opcoesAno.some(o => !o.motor))
+            ? positivasModelo : opcoesAno.slice();
+    }
+    // Motor informado que não casa nenhuma opção (e sem genérica):
+    // não confirmar peça de outro motor.
+    if (!opcoes.length) return null;
+    // Incerteza: ano desconhecido ou motor desconhecido com variante de
+    // motor excluída só por falta de informação — avisar, não confirmar.
+    if (!ano) opcoes.incerto = 'ano do veículo não informado';
+    else if (!motorInformado && opcoesAno.some(o => o.motor) && opcoes.length === 1) {
+        opcoes.incerto = 'motor/versão não informado';
+    }
+    return opcoes;
 }
 function opcoesBateriaVeiculo(v) { return _opcoesDaBase(APLICACOES_BATERIA, v); }
 function opcoesCorreiaVeiculo(v) { return _opcoesDaBase(APLICACOES_CORREIA, v); }
@@ -492,5 +497,14 @@ const PLANO_FABRICANTE = [
 function planoFabricanteKm(veiculo, nomePeca) {
     if (!veiculo) return null;
     const plano = PLANO_FABRICANTE.find(p => p.marca.test(veiculo.marca || '') && p.modelo.test(veiculo.modelo || ''));
-    return plano && plano.itens[nomePeca] ? plano.itens[nomePeca] : null;
+    if (!plano) return null;
+    if (plano.itens[nomePeca]) return plano.itens[nomePeca];
+    // Nome real da peça no catálogo difere do plano ("Óleo de Motor
+    // (viscosidade do manual)" x "Óleo de Motor"): casa normalizado,
+    // sem o parêntese e com do/de equivalentes.
+    const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\([^)]*\)/g, '').replace(/\b(do|de|da)\b/g, 'de').replace(/\s+/g, ' ').trim();
+    const alvo = norm(nomePeca);
+    const chave = Object.keys(plano.itens).find(k => norm(k) === alvo);
+    return chave ? plano.itens[chave] : null;
 }

@@ -103,6 +103,15 @@ function nivelCertezaPeca(nomePeca) {
     if ((_ehDisco || _ehPastilha || _ehBateria || _ehCorreia) && typeof opcoesDiscoVeiculo === 'function') {
         const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
         const opcoes = _ehDisco ? opcoesDiscoVeiculo(v) : _ehPastilha ? opcoesPastilhaVeiculo(v) : _ehBateria ? opcoesBateriaVeiculo(v) : opcoesCorreiaVeiculo(v);
+        if (opcoes && opcoes.length === 1 && opcoes.incerto) {
+            // Uma opção provável, mas ano/motor não informados: avisar a
+            // variação em vez de confirmar a peça.
+            return { nivel: 'variacao', regra: Object.assign({}, regraVariacaoPeca(nomePeca), {
+                titulo: 'Confirme antes de comprar (' + opcoes.incerto + ')',
+                explicacao: 'Pela base de aplicações, a opção provável é ' + opcoes[0].rotulo + ', mas sem ' + opcoes.incerto + ' não dá para confirmar a variante exata.',
+                variantes: [{ id: 'base-0', rotulo: opcoes[0].rotulo, termo: opcoes[0].termo }]
+            }) };
+        }
         if (opcoes && opcoes.length === 1) {
             return { nivel: 'confirmada', regra: regraVariacaoPeca(nomePeca),
                      variante: { id: 'base', rotulo: opcoes[0].rotulo + ' (base de aplicações)', termo: opcoes[0].termo } };

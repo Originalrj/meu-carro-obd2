@@ -17,7 +17,7 @@
         /* Estrutura Principal */
         .container { max-width: 480px; margin: 0 auto; flex: 1; display: flex; flex-direction: column; width: 100%; height: 100%; position: relative; }
         .content-area { flex: 1; min-height: 0; overflow-y: auto; position: relative; z-index: 1; -webkit-overflow-scrolling: touch; }
-        .screen { display: none; padding: 15px; padding-bottom: 80px; }
+        .screen { display: none; padding: 15px; padding-bottom: 104px; } /* dock pode quebrar o rótulo em 2 linhas no celular estreito */
         .screen.active { display: block; }
 
         /* Iconografia e Estilo do Menu */
@@ -38,7 +38,7 @@
         .dock-item:hover { color: #94a3b8; transform: translateY(-2px); }
         .dock-item:active { transform: scale(0.95); }
         .dock-item i { font-size: 1.3rem; display: block; margin-bottom: 4px; }
-        .dock-item span { font-size: 10px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; }
+        .dock-item span { font-size: 12px; font-weight: 700; }
         .dock-item.active { color: var(--neon); transform: translateY(-3px); }
         .dock-item.active i { filter: drop-shadow(0 0 8px var(--neon)); }
 
@@ -49,11 +49,11 @@
         .btn-main:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 4px 20px rgba(0, 242, 255, 0.3); }
         .btn-main:active { transform: scale(0.98); }
         .btn-main:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: none; }
-        .badge-premium { background: linear-gradient(45deg, #ffd700, #ffaa00); color: #000; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 900; margin-left: 5px; }
+        .badge-premium { background: linear-gradient(45deg, #ffd700, #ffaa00); color: #000; padding: 2px 6px; border-radius: 4px; font-size: 12px; font-weight: 900; margin-left: 5px; }
 
         /* Estilo Específico: Dashboard */
         .header-stats { display: flex; justify-content: space-between; margin-bottom: 20px; }
-        .stat-mini { background: var(--glass); padding: 8px 12px; border-radius: 50px; font-size: 11px; font-weight: 600; border: 1px solid rgba(255,255,255,0.05); transition: all 0.3s ease; }
+        .stat-mini { background: var(--glass); padding: 8px 12px; border-radius: 50px; font-size: 12px; font-weight: 600; border: 1px solid rgba(255,255,255,0.05); transition: all 0.3s ease; }
         .stat-mini:hover { border-color: rgba(0, 242, 255, 0.3); }
         .gauge-container { position: relative; width: 240px; height: 180px; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
         .gauge-svg { transform: rotate(-90deg); width: 220px; height: 220px; }
@@ -61,11 +61,11 @@
         .gauge-fill { fill: none; stroke: var(--accent); stroke-width: 8; stroke-dasharray: 0 314; stroke-linecap: round; transition: 0.5s cubic-bezier(0.4, 0, 0.2, 1); filter: drop-shadow(0 0 10px var(--accent)); }
         .rpm-display { position: absolute; top: 55%; text-align: center; }
         .rpm-val { font-size: 2.5rem; font-weight: 900; display: block; line-height: 1; }
-        .rpm-unit { font-size: 10px; color: var(--accent); letter-spacing: 2px; }
+        .rpm-unit { font-size: 12px; color: var(--accent); letter-spacing: 2px; }
 
         /* Abas Internas (para Loja) */
         .inner-tabs { display: flex; gap: 10px; margin-bottom: 15px; }
-        .tab-btn { flex: 1; background: var(--glass); border: 1px solid rgba(255,255,255,0.05); color: #94a3b8; padding: 10px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 11px; transition: all 0.3s ease; }
+        .tab-btn { flex: 1; background: var(--glass); border: 1px solid rgba(255,255,255,0.05); color: #94a3b8; padding: 10px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 12px; transition: all 0.3s ease; }
         .tab-btn:hover { background: rgba(0, 242, 255, 0.05); color: #e2e8f0; }
         .tab-btn.active { background: rgba(0, 242, 255, 0.1); color: var(--accent); border-color: var(--accent); }
 
@@ -82,7 +82,7 @@
         select, input, textarea { width: 100%; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); padding: 12px; border-radius: 8px; color: #fff; margin-top: 5px; font-family: inherit; transition: all 0.3s ease; }
         select:hover, input:hover, textarea:hover { border-color: rgba(255,255,255,0.2); }
         select:focus, input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0, 242, 255, 0.1); }
-        label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+        label { font-size: 12px; color: #94a3b8; }
         
         .m-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
         .m-table th, .m-table td { padding: 10px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); }
@@ -95,8 +95,8 @@
 
         .specs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
         .spec-item { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.03); }
-        .spec-label { font-size: 11px; color: #94a3b8; }
-        .spec-value { font-size: 10px; color: #e2e8f0; font-weight: 600; text-align: right; }
+        .spec-label { font-size: 12px; color: #94a3b8; }
+        .spec-value { font-size: 12px; color: #e2e8f0; font-weight: 600; text-align: right; }
         @media (max-width: 480px) { .specs-grid { grid-template-columns: 1fr; } }
 
         #recentes-list > div { transition: all 0.2s ease; }
@@ -179,4 +179,63 @@
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+        }
+
+        /* ===== Leva 3: acessibilidade / toque ===== */
+        /* Alvo de toque mínimo de 44px em todo botão (inclusive os com
+           padding pequeno inline) e em campos de formulário. */
+        button { min-height: 44px; }
+        .icon-btn { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+        select, input, textarea { min-height: 44px; }
+        /* Checkbox/radio não herdam o width:100% dos campos de texto. */
+        input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; min-height: 20px; flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
+        label:has(> input[type="checkbox"]) { min-height: 44px; }
+        /* Fonte mínima: os templates legados usam font-size inline de
+           7–11px em metadados/badges; o piso passa a ser 12px (badge e
+           metadado) sem reescrever cada template. Ícones de ponto (6px)
+           não são texto e ficam como estão. */
+        [style*="font-size:7px"], [style*="font-size: 7px"],
+        [style*="font-size:8px"], [style*="font-size: 8px"],
+        [style*="font-size:9px"], [style*="font-size: 9px"],
+        [style*="font-size:10px"], [style*="font-size: 10px"],
+        [style*="font-size:11px"], [style*="font-size: 11px"] { font-size: 12px !important; }
+        small { font-size: 12px; }
+
+        /* ===== Leva 3: perfil em seções recolhíveis ===== */
+        .perfil-secao { margin-bottom: 15px; }
+        .perfil-secao > summary {
+            min-height: 44px; display: flex; align-items: center; cursor: pointer;
+            font-size: 13px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+            color: var(--accent); padding: 6px 2px; list-style: none;
+        }
+        .perfil-secao > summary::-webkit-details-marker { display: none; }
+        .perfil-secao > summary::after { content: "▾"; margin-left: auto; font-size: 14px; color: #94a3b8; }
+        .perfil-secao:not([open]) > summary::after { content: "▸"; }
+        .perfil-grid { display: grid; grid-template-columns: 1fr; gap: 0; }
+        .perfil-grid > .glass-card { margin-bottom: 15px; }
+
+        /* ===== Tablet (>=768px): retrato 768–834 e paisagem 1024–1180 =====
+           Celular (<=767px) não muda. Acima de 1180px o teto de 900px
+           continua centralizado, igual à paisagem de tablet. */
+        @media (min-width: 768px) {
+            .container { max-width: 900px; }
+            .screen { padding: 24px 28px 96px; }
+            .bottom-dock { max-width: 900px; left: 50%; transform: translateX(-50%); }
+            .dock-item span { font-size: 12px; }
+            /* Sensores: 2 -> 3 colunas; catálogo de peças: 1 -> 2 colunas.
+               !important porque as grades legadas são inline. */
+            #obd-sensores { grid-template-columns: repeat(3, 1fr) !important; gap: 12px !important; }
+            #catalogo-container { grid-template-columns: 1fr 1fr !important; gap: 15px !important; }
+            /* Cards de Documentos e custos lado a lado. */
+            .perfil-grid { grid-template-columns: 1fr 1fr; gap: 15px; align-items: start; }
+            .perfil-grid > .glass-card { margin-bottom: 0; }
+            /* Modal proporcional: teto de 520px, sem esticar os 900px. */
+            .modal-content { max-width: 520px !important; }
+            .toast { max-width: 420px; }
+            .gauge-container { width: 300px; height: 220px; }
+            .gauge-svg { width: 270px; height: 270px; }
+        }
+        @media (min-width: 1024px) {
+            /* Paisagem: sensores em 4 colunas dentro do teto de 900px. */
+            #obd-sensores { grid-template-columns: repeat(4, 1fr) !important; }
         }

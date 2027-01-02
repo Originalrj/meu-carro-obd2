@@ -20,6 +20,29 @@ const pidFailures = {};
 const PID_FAIL_THRESHOLD = 3;
 // PIDs marcados como não suportados pelo veículo (por comando). Auto-skip no polling.
 const pidUnsupported = {};
+// Quando cada PID foi aposentado: revalidado periodicamente no polling
+// (sensor pode voltar: outro módulo, ignição, protocolo) — nunca para sempre.
+const pidUnsupportedDesde = {};
+const PID_REVALIDAR_MS = 60000;
+function _pidDeveConsultar(cmd) {
+    if (!pidUnsupported[cmd]) return true;
+    const desde = pidUnsupportedDesde[cmd] || 0;
+    if (Date.now() - desde >= PID_REVALIDAR_MS) {
+        pidUnsupportedDesde[cmd] = Date.now(); // uma tentativa por janela
+        return true;
+    }
+    return false;
+}
+function aposentarPid(pid, motivo) {
+    if (!pid) return;
+    pidUnsupported[pid] = true;
+    pidUnsupportedDesde[pid] = Date.now();
+    const sIds = (typeof pidToSensorIds !== 'undefined' && pidToSensorIds[pid]) ? pidToSensorIds[pid] : (pidToKey[pid] ? [pidToKey[pid]] : []);
+    sIds.forEach(id => marcarSensorNaoSuportado(id, pid));
+    if (typeof pidToKey !== 'undefined' && pidToKey[pid] && pidSupport[pidToKey[pid]] !== undefined) pidSupport[pidToKey[pid]] = false;
+    if (typeof syncPidSupportFromSensorStatus === 'function') syncPidSupportFromSensorStatus();
+    if (typeof AGXLogger !== 'undefined') AGXLogger.log('PID_UNSUPPORTED', `${pid} não suportado (${motivo || 'sem resposta'}) — revalida em ${PID_REVALIDAR_MS / 1000}s`);
+}
 // PIDs essenciais: nunca "aposentar" (um hiccup do adaptador não deve congelar o painel).
 const PIDS_ESSENCIAIS = new Set(['010C', '010D', '0104', '0105', '0142', '012F']);
 let lastPidSent = null;
@@ -33,6 +56,7 @@ let _desconexaoManual = false;
 // quando caminhos de erro/reconexão reatribuem simulationIntervalId sem
 // limpar o anterior (intervalos sobrepostos degradam a UI ao longo do tempo).
 function iniciarSimulacao() {
+    limparHistoricoSessaoDiagnostico(); // simulado não herda histórico real
     modoSimulacao = true;
     tipoConexao = null;
     if (simulationIntervalId) clearInterval(simulationIntervalId);
@@ -44,6 +68,7 @@ function iniciarSimulacao() {
 
 function limparLeiturasSemConexao() {
     // Volta tudo para unknown/null: nenhum dado ficar "pendurado" quando desligado.
+    limparHistoricoSessaoDiagnostico();
     try { _initSensorStatus(); } catch(e) {}
     Object.keys(leiturasOBD).forEach(k => {
         if (k === 'statusCombustivel' || k === 'statusSistemaComb') leiturasOBD[k] = '--';
@@ -203,6 +228,7 @@ function marcarSensorSuportado(id, valor, pid) {
         // Dado válido zera o contador: NO DATA esparso não aposenta o sensor.
         delete pidFailures[pid];
         delete pidUnsupported[pid];
+        delete pidUnsupportedDesde[pid];
     }
     leiturasOBD[id] = valor;
     if (mudou) salvarPerfilSensoresVeiculoDebounced();
@@ -267,7 +293,7 @@ function carregarPerfilSensoresVeiculo() {
         }
         const pids = profile.pids || {};
         for (const [pid, st] of Object.entries(pids)) {
-            if (st === 'unsupported' || st === true) pidUnsupported[pid] = true;
+            if (st === 'unsupported' || st === true) { pidUnsupported[pid] = true; pidUnsupportedDesde[pid] = Date.now(); }
         }
         syncPidSupportFromSensorStatus();
     } catch (e) { console.warn('[SENSOR_PROFILE] load error', e); }
@@ -315,6 +341,8 @@ function resetarPerfilSensoresParaVeiculoAtivo() {
     });
     Object.keys(pidUnsupported).forEach(k => delete pidUnsupported[k]);
     Object.keys(pidFailures).forEach(k => delete pidFailures[k]);
+    Object.keys(pidUnsupportedDesde).forEach(k => delete pidUnsupportedDesde[k]);
+    limparHistoricoSessaoDiagnostico(); // histórico/viagem/readiness do carro anterior
     carregarPerfilSensoresVeiculo();
     syncPidSupportFromSensorStatus();
     if (typeof renderizarSensores === 'function') try { renderizarSensores(); } catch(e) {}
@@ -387,6 +415,104 @@ const sensorHistory = {
 };
 const MAX_HISTORY = 60;
 
+// --- Contexto do veículo para diagnóstico (diesel/turbo) ---
+// Diesel não tem vácuo de admissão (sem borboleta): MAP perto do
+// atmosférico/boost em marcha lenta é o normal, não vazamento nem sensor
+// travado. Turbo sob carga pressuriza o coletor: MAP alto/boost não é
+// anomalia. Fontes, nesta ordem: combustível/motor/modelo cadastrados e
+// o bit diesel do readiness (PID 01). Sem cadastro, boost só é inferido
+// com MAP acima da barométrica E carga alta — nunca em marcha lenta,
+// onde MAP alto continua sendo sinal de vazamento/sensor em gasolina.
+function contextoVeiculoDiagnostico() {
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    const texto = [v && v.marca, v && v.modelo, v && v.motor].filter(Boolean).join(' ');
+    const combustivel = (typeof normalizarCombustivel === 'function')
+        ? normalizarCombustivel(v && v.combustivel) : '';
+    const diesel = combustivel === 'Diesel' || /\bdiesel\b|\btdi\b|\bhdi\b|\bdci\b/i.test(texto) ||
+        !!(typeof window !== 'undefined' && window.__readiness && window.__readiness.diesel);
+    const turbo = /turbo|\btsi\b|t-?jet|\bthp\b|ecoboost|\bt270\b|\bt200\b|\bgts\b/i.test(texto);
+    return { diesel, turbo, combustivel };
+}
+
+// MAP alto é explicável (não é vazamento/travado) neste contexto?
+function mapAltoExplicavel(map, carga) {
+    if (map === null || map === undefined || !Number.isFinite(map)) return false;
+    const ctx = contextoVeiculoDiagnostico();
+    if (ctx.diesel) return true;
+    if (ctx.turbo && carga !== null && carga !== undefined && carga >= 30) return true;
+    // Boost inferido sem cadastro: só com carga alta e MAP acima da
+    // pressão barométrica medida (pressurização real do coletor).
+    const baro = (typeof getSensorValue === 'function') ? getSensorValue('pressaoBarometrica') : null;
+    if (baro !== null && baro > 0 && map > baro + 5 && carga !== null && carga !== undefined && carga >= 50) return true;
+    return false;
+}
+
+// Tendência do O2 narrowband: a sonda oscila 0,1–0,9V normalmente, então
+// amostra instantânea NÃO confirma mistura rica/pobre. Mesmo critério do
+// copiloto local: média de >= 8 amostras; pobre < 0,25V, rica > 0,65V.
+function tendenciaO2Persistente() {
+    const hist = sensorHistory.nivelO2.slice(-15).filter(v => Number.isFinite(v));
+    if (hist.length < 8) return null;
+    const media = hist.reduce((a, b) => a + b, 0) / hist.length;
+    return {
+        amostras: hist.length,
+        media,
+        amplitude: Math.max(...hist) - Math.min(...hist),
+        rica: media > 0.65,
+        pobre: media < 0.25
+    };
+}
+
+// Pressão de combustível com contexto. Limiares numéricos são os que o
+// app já usava (300–450 kPa ideal; <250 baixo; >500 alto); o que muda é
+// a severidade: motor desligado/partida não gera alerta, crítico exige
+// persistência (média de >=5 amostras, critério do copiloto) e a faixa
+// 250–300 só alerta sob carga ou com trim pobre — em marcha lenta pode
+// ser regulador referenciado a vácuo, que trabalha mais baixo no idle.
+function avaliarPressaoCombustivel(valor, ctx) {
+    if (valor === null || valor === undefined || !Number.isFinite(valor)) return null;
+    const c = ctx || {};
+    if (c.rpm === null || c.rpm === undefined || c.rpm <= 400) {
+        return { nivel: 'info', motivo: 'motor desligado ou em partida: pressão residual não é diagnóstico' };
+    }
+    const persistente = !!(c.amostras >= 5 && Number.isFinite(c.media));
+    const v = persistente ? c.media : valor;
+    const sobDemanda = (c.carga !== null && c.carga !== undefined && c.carga >= 50) ||
+        (Number.isFinite(c.trimMedio) && c.trimMedio > 8);
+    if (v < 200) return persistente
+        ? { nivel: 'critico', motivo: 'pressão muito baixa persistente com motor ligado' }
+        : { nivel: 'alerta', motivo: 'pressão muito baixa nesta leitura; aguardando persistência' };
+    if (v < 250) return (persistente && sobDemanda)
+        ? { nivel: 'critico', motivo: 'pressão baixa persistente sob demanda' }
+        : { nivel: 'alerta', motivo: 'pressão baixa; confirmar persistência e comportamento sob carga' };
+    if (v < 300) return sobDemanda
+        ? { nivel: 'alerta', motivo: 'pressão abaixo do ideal sob demanda' }
+        : { nivel: 'info', motivo: 'abaixo de 300 kPa em baixa carga pode ser regulador a vácuo; acompanhar sob carga' };
+    if (v > 500) return persistente
+        ? { nivel: 'critico', motivo: 'pressão alta persistente com motor ligado' }
+        : { nivel: 'alerta', motivo: 'pressão alta nesta leitura; aguardando persistência' };
+    if (v > 450) return { nivel: 'alerta', motivo: 'pressão elevada' };
+    return { nivel: 'ok', motivo: 'pressão na faixa esperada (300–450 kPa)' };
+}
+
+// Limpa o histórico da sessão (sensores, viagem, readiness, anomalias)
+// ao desconectar ou trocar de veículo: dado da sessão/carro anterior não
+// pode gerar diagnóstico nem consumo no próximo.
+function limparHistoricoSessaoDiagnostico() {
+    Object.keys(sensorHistory).forEach(k => { sensorHistory[k].length = 0; });
+    mapKeyOn = null;
+    mapIdleEstabilizado = null;
+    engineStarted = false;
+    engineStartMap = null;
+    resetarAcumuladores();
+    try {
+        delete window.__readiness;
+        window.__lastDtcCodes = [];
+        window.__lastDtcScanAt = null;
+    } catch (e) {}
+    if (typeof limparEstadoAnomalias === 'function') limparEstadoAnomalias();
+}
+
 // --- Trip accumulators (real-time distance + fuel) ---
 let lastUpdateTime = null;        // Timestamp of last OBD2 update (ms)
 let distanciaAcumulada = 0;       // Distance accumulated since trip start (km)
@@ -416,6 +542,9 @@ function atualizarAcumuladores() {
     const vel = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
     const consLh = (typeof getSensorValue === 'function') ? getSensorValue('consumoInstantaneo') : null;
     if (vel === null || consLh === null) return; // sem dados reais, não acumular
+    // Sanity físico (faixas dos próprios sensores: vel. até 260 km/h,
+    // consumo até 30 L/h): amostra absurda não entra na média da viagem.
+    if (!Number.isFinite(vel) || !Number.isFinite(consLh) || vel < 0 || vel > 260 || consLh < 0 || consLh > 30) return;
 
     const deltaKm = (vel / 3600) * dtSeg;
     distanciaAcumulada += deltaKm;
@@ -429,6 +558,11 @@ function resetarAcumuladores() {
     combustivelAcumulado = 0;
     lastUpdateTime = null;
     tripStartTime = null;
+    // Viagem do painel de consumo zera junto (desconectar/trocar de carro).
+    _consSuave = null;
+    _viagemKm = 0;
+    _viagemLitros = 0;
+    _ultimoTickConsumo = null;
 }
 
 function getConsumoMedioReal() {
@@ -443,18 +577,25 @@ function addSensorHistory() {
     // 1 amostra por segundo: sem isso, cada resposta de PID duplicava os
     // valores velhos e a 'persistencia' do diagnostico era falsa.
     if (sensorHistory.timestamps.length && now - sensorHistory.timestamps[sensorHistory.timestamps.length-1] < 900) return;
-    sensorHistory.fuelTrimSTFT.push(leiturasOBD.fuelTrimSTFT);
-    sensorHistory.fuelTrimLTFT.push(leiturasOBD.fuelTrimLTFT);
-    sensorHistory.pressaoMAP.push(leiturasOBD.pressaoMAP);
-    sensorHistory.pressaoCombustivel.push(leiturasOBD.pressaoCombustivel);
-    sensorHistory.nivelO2.push(leiturasOBD.nivelO2);
-    sensorHistory.maf.push(leiturasOBD.maf);
-    sensorHistory.tempArAdmissao.push(leiturasOBD.tempArAdmissao);
-    sensorHistory.tempAmbiente.push(leiturasOBD.tempAmbiente);
-    sensorHistory.rpm.push(leiturasOBD.rpm);
-    sensorHistory.cargaMotor.push(leiturasOBD.cargaMotor);
-    sensorHistory.tensaoBateria.push(leiturasOBD.tensaoBateria);
-    sensorHistory.tempMotor.push(leiturasOBD.tempMotor);
+    // Frescor por sensor: quem parou de responder entra como null, não
+    // repete o valor velho fingindo persistência nas médias.
+    const fresco = (id) => {
+        const visto = sensorLastSeen[id];
+        return (visto && now - visto <= 20000 && sensorStatus[id] === SENSOR_STATUS.SUPPORTED)
+            ? leiturasOBD[id] : null;
+    };
+    sensorHistory.fuelTrimSTFT.push(fresco('fuelTrimSTFT'));
+    sensorHistory.fuelTrimLTFT.push(fresco('fuelTrimLTFT'));
+    sensorHistory.pressaoMAP.push(fresco('pressaoMAP'));
+    sensorHistory.pressaoCombustivel.push(fresco('pressaoCombustivel'));
+    sensorHistory.nivelO2.push(fresco('nivelO2'));
+    sensorHistory.maf.push(fresco('maf'));
+    sensorHistory.tempArAdmissao.push(fresco('tempArAdmissao'));
+    sensorHistory.tempAmbiente.push(fresco('tempAmbiente'));
+    sensorHistory.rpm.push(fresco('rpm'));
+    sensorHistory.cargaMotor.push(fresco('cargaMotor'));
+    sensorHistory.tensaoBateria.push(fresco('tensaoBateria'));
+    sensorHistory.tempMotor.push(fresco('tempMotor'));
     sensorHistory.timestamps.push(now);
     if (sensorHistory.timestamps.length > MAX_HISTORY) {
         for (const key in sensorHistory) sensorHistory[key].shift();
@@ -526,15 +667,15 @@ function analyzeSensorDiagnostics() {
 
     // Helper: calculate average fuel pressure
     function calcAvgFuelPressure() {
-        const valid = H.pressaoCombustivel.filter(v => Number.isFinite(v) && v > 0);
+        const valid = H.pressaoCombustivel.slice(-10).filter(v => Number.isFinite(v) && v > 0);
         if (valid.length === 0) return null;
-        return valid.reduce((a, b) => a + b, 0) / valid.length;
+        return { media: valid.reduce((a, b) => a + b, 0) / valid.length, amostras: valid.length };
     }
 
     // Helper: calculate O2 stats
     function calcO2Stats() {
         const recent = H.nivelO2.slice(-15).filter(v => Number.isFinite(v));
-        if (recent.length < 5) return null;
+        if (recent.length < 8) return null; // mesmo mínimo do copiloto
         const min = Math.min(...recent);
         const max = Math.max(...recent);
         const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
@@ -573,17 +714,29 @@ function analyzeSensorDiagnostics() {
     const _trims = H.fuelTrimSTFT.map((s,i)=> (Number.isFinite(s)&&Number.isFinite(H.fuelTrimLTFT[i])) ? s+H.fuelTrimLTFT[i] : null).filter(Number.isFinite).slice(-10);
     const trimMedio = _trims.length >= 6 ? _trims.reduce((a,b)=>a+b,0)/_trims.length : null;
     const motorQuente = (V('tempMotor') !== null && V('tempMotor') >= 70);
-    const isLean = motorQuente && trimMedio !== null && trimMedio > 8;
-    const isRich = motorQuente && trimMedio !== null && trimMedio < -8;
-    const mapHigh = map !== null && map > 65 && carga !== null && carga < 30; // MAP alto sob carga/turbo/diesel e normal
+    const motorLigado = (rpm !== null && rpm > 400);
+    const ctxVeiculo = contextoVeiculoDiagnostico();
+    const isLean = motorLigado && motorQuente && trimMedio !== null && trimMedio > 8;
+    const isRich = motorLigado && motorQuente && trimMedio !== null && trimMedio < -8;
+    // Diesel: MAP alto em baixa carga é o normal (sem vácuo) — não é
+    // vazamento. Turbo em marcha lenta ainda deve ter vácuo (gasolina).
+    const mapHigh = motorLigado && !ctxVeiculo.diesel && map !== null && map > 65 && carga !== null && carga < 30;
     const mapNormal = map !== null && map >= 30 && map <= 65;
     const mapLow = map !== null && map < 30;
-    const o2Rich = o2 !== null && o2 > 0.6;
-    const o2Lean = o2 !== null && o2 < 0.3;
-    const o2Normal = o2 !== null && o2 >= 0.3 && o2 <= 0.6;
-    const fuelPressLow = fuelPress !== null && fuelPress < 250;
-    const fuelPressNormal = fuelPress !== null && fuelPress >= 250 && fuelPress <= 500;
-    const fuelPressHigh = fuelPress !== null && fuelPress > 500;
+    // O2 só confirma mistura por tendência persistente (média >=8
+    // amostras, critério do copiloto); instantâneo oscila normalmente.
+    const o2Tend = tendenciaO2Persistente();
+    const o2Rich = !!(o2Tend && o2Tend.rica);
+    const o2Lean = !!(o2Tend && o2Tend.pobre);
+    const o2Normal = !!(o2Tend && !o2Tend.rica && !o2Tend.pobre);
+    const fpAval = avaliarPressaoCombustivel(fuelPress, {
+        rpm, carga, trimMedio,
+        media: avgFuelPress ? avgFuelPress.media : null,
+        amostras: avgFuelPress ? avgFuelPress.amostras : 0
+    });
+    const fuelPressLow = motorLigado && fuelPress !== null && fuelPress < 250;
+    const fuelPressNormal = motorLigado && fuelPress !== null && fuelPress >= 250 && fuelPress <= 500;
+    const fuelPressHigh = motorLigado && fuelPress !== null && fuelPress > 500;
     const mapKeyOnInfo = mapKeyOn !== null ? ` | Chave-ON: ${mapKeyOn.toFixed(0)}` : '';
 
     if (isLean) {
@@ -707,7 +860,14 @@ function analyzeSensorDiagnostics() {
         let mapNivel = 'ok';
         let mapIcon = '✅';
 
-        if (mapKeyOn !== null && mapIdleEstabilizado !== null && mapKeyOn > 0) {
+        if (ctxVeiculo.diesel) {
+            // Diesel não forma vácuo: queda chave-ON→idle pequena é o
+            // normal e não prova sensor travado nem vazamento.
+            mapStatus = `MAP diesel: ${fmt(map,0)} kPa — sem vácuo de admissão, o teste de queda não se aplica`;
+            if (mapHighLoad !== null && mapIdleEstabilizado !== null && mapHighLoad > mapIdleEstabilizado) {
+                mapStatus += ` | sob carga sobe para ${mapHighLoad.toFixed(0)} kPa (boost respondendo)`;
+            }
+        } else if (mapKeyOn !== null && mapIdleEstabilizado !== null && mapKeyOn > 0) {
             const deltaKOvsIdle = mapKeyOn - mapIdleEstabilizado;
             const pctDrop = ((deltaKOvsIdle / mapKeyOn) * 100).toFixed(0);
 
@@ -731,10 +891,11 @@ function analyzeSensorDiagnostics() {
                 mapStatus = `MAP OK: Chave-ON ${mapKeyOn.toFixed(0)} → Idle ${mapIdleEstabilizado.toFixed(0)} kPa (queda ${deltaKOvsIdle.toFixed(0)} kPa, ${pctDrop}%)`;
             }
 
-            // Idle vs High Load test
+            // Idle vs High Load test (turbo: subir acima do atmosférico
+            // sob carga é boost normal, nunca anomalia)
             if (mapHighLoad !== null) {
                 const deltaIdleLoad = mapHighLoad - mapIdleEstabilizado;
-                if (deltaIdleLoad < 20) {
+                if (deltaIdleLoad < 20 && !ctxVeiculo.turbo) {
                     mapNivel = 'critico';
                     mapIcon = '❌';
                     mapStatus += ` | Sem variação idle→carga (${mapIdleEstabilizado.toFixed(0)} → ${mapHighLoad.toFixed(0)} kPa)`;
@@ -773,7 +934,7 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 3: Fuel Trim STFT vs LTFT (permanente vs intermitente)
     // ============================================================
-    if (Math.abs(stft) > 5 || Math.abs(ltft) > 5) {
+    if (motorLigado && stft !== null && ltft !== null && (Math.abs(stft) > 5 || Math.abs(ltft) > 5)) {
         let ftNivel = 'ok';
         let ftIcon = '✅';
         let ftStatus = '';
@@ -814,7 +975,7 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // CRUZAMENTO 4: O₂ Oscilação vs Fuel Trim
     // ============================================================
-    if (pidSupport.o2Sensor1 && o2Stats) {
+    if (motorLigado && pidSupport.o2Sensor1 && o2Stats) {
         let o2Nivel = 'ok';
         let o2Icon = '✅';
         let o2Status = '';
@@ -833,12 +994,12 @@ function analyzeSensorDiagnostics() {
                 o2Status = `Sensor O₂ sem oscilação (${o2Stats.amplitude.toFixed(2)}V)`;
                 o2Recomendacao = 'Verifique fiação e conectores do sensor O₂.';
             }
-        } else if (o2Stats.avg > 0.7) {
+        } else if (o2Stats.avg > 0.65) {
             o2Nivel = 'alerta';
             o2Icon = '⚠️';
             o2Status = `O₂ tendendo rico (média ${o2Stats.avg.toFixed(2)}V, amp ${o2Stats.amplitude.toFixed(2)}V)`;
             o2Recomendacao = 'Mistura rica persistente — verifique injetores e regulador.';
-        } else if (o2Stats.avg < 0.3) {
+        } else if (o2Stats.avg < 0.25) {
             o2Nivel = 'alerta';
             o2Icon = '⚠️';
             o2Status = `O₂ tendendo pobre (média ${o2Stats.avg.toFixed(2)}V, amp ${o2Stats.amplitude.toFixed(2)}V)`;
@@ -872,8 +1033,9 @@ function analyzeSensorDiagnostics() {
         let mapCohStatus = '';
 
         if (carga < 20 && rpm < 1200) {
-            // Idle: MAP should be 25-50 kPa
-            if (map > 55) {
+            // Idle gasolina: MAP 25-50 kPa. Diesel fica perto do
+            // atmosférico/boost — alto aqui é normal.
+            if (map > 55 && !ctxVeiculo.diesel) {
                 mapCohNivel = 'alerta';
                 mapCohIcon = '⚠️';
                 mapCohStatus = `Idle: MAP ${fmt(map,0)} kPa com ${fmt(carga,0)}% carga — MAP alta demais para idle`;
@@ -890,7 +1052,7 @@ function analyzeSensorDiagnostics() {
                 mapCohNivel = 'alerta';
                 mapCohIcon = '⚠️';
                 mapCohStatus = `Carga alta: MAP ${fmt(map,0)} kPa com ${fmt(carga,0)}% carga — MAP baixa demais para carga`;
-            } else if (map > 105) {
+            } else if (map > 105 && !mapAltoExplicavel(map, carga)) {
                 mapCohNivel = 'alerta';
                 mapCohIcon = '⚠️';
                 mapCohStatus = `Carga alta: MAP ${fmt(map,0)} kPa com ${fmt(carga,0)}% carga — MAP alta demais`;
@@ -947,47 +1109,23 @@ function analyzeSensorDiagnostics() {
     }
 
     // ============================================================
-    // CRUZAMENTO 7: Pressão de Combustível
+    // CRUZAMENTO 7: Pressão de Combustível (com contexto: motor
+    // desligado não alerta; crítico exige persistência/demanda)
     // ============================================================
-    if (fuelPress !== null && fuelPress > 0) {
-        let fpNivel = 'ok';
-        let fpIcon = '✅';
-        let fpStatus = '';
-        let fpRecomendacao = '';
-
-        if (fuelPress < 200) {
-            fpNivel = 'critico';
-            fpIcon = '🚨';
-            fpStatus = `Pressão MUITO BAIXA: ${fmt(fuelPress,0)} kPa (mínimo: 300)`;
-            fpRecomendacao = 'Bomba de combustível com defeito ou filtro completamente entupido. Substitua urgentemente.';
-        } else if (fuelPress < 250) {
-            fpNivel = 'critico';
-            fpIcon = '❌';
-            fpStatus = `Pressão BAIXA: ${fmt(fuelPress,0)} kPa (mínimo: 300)`;
-            fpRecomendacao = 'Filtro de combustível entupido ou bomba fraca. Verifique filtro primeiro.';
-        } else if (fuelPress < 300) {
-            fpNivel = 'alerta';
-            fpIcon = '⚠️';
-            fpStatus = `Pressão abaixo do ideal: ${fmt(fuelPress,0)} kPa`;
-            fpRecomendacao = 'Possível filtro sujo ou bomba desgastada. Monitore.';
-        } else if (fuelPress > 500) {
-            fpNivel = 'critico';
-            fpIcon = '🚨';
-            fpStatus = `Pressão ALTA: ${fmt(fuelPress,0)} kPa (máximo: 450)`;
-            fpRecomendacao = 'Regulador de pressão travado ou retorno bloqueado.';
-        } else if (fuelPress > 450) {
-            fpNivel = 'alerta';
-            fpIcon = '⚠️';
-            fpStatus = `Pressão elevada: ${fmt(fuelPress,0)} kPa`;
-            fpRecomendacao = 'Verificar regulador de pressão.';
-        } else {
-            fpStatus = `Pressão OK: ${fmt(fuelPress,0)} kPa (faixa: 300-450)`;
-            fpRecomendacao = 'Sistema de combustível operando corretamente.';
-        }
-
+    if (fuelPress !== null && fuelPress > 0 && fpAval) {
+        const fpNivel = fpAval.nivel;
+        const fpIcon = fpNivel === 'critico' ? '🚨' : fpNivel === 'alerta' ? '⚠️' : fpNivel === 'ok' ? '✅' : 'ℹ️';
+        const fpStatus = `Pressão: ${fmt(fuelPress,0)} kPa — ${fpAval.motivo}`;
+        const fpRecomendacao = fpNivel === 'critico'
+            ? 'Confirme com manômetro; bomba, filtro ou regulador de pressão a verificar.'
+            : fpNivel === 'alerta'
+            ? 'Acompanhe a persistência e o comportamento sob carga antes de trocar peça.'
+            : fpNivel === 'ok'
+            ? 'Sistema de combustível operando corretamente.'
+            : 'Sem diagnóstico de pressão neste contexto (motor desligado ou baixa carga).';
         tests.push({
             nivel: fpNivel, icon: fpIcon,
-            titulo: `Pressão Combustível: ${fpStatus.split(':')[0]}`,
+            titulo: `Pressão Combustível: ${fmt(fuelPress,0)} kPa`,
             detalhe: fpStatus,
             recomendacao: fpRecomendacao
         });
@@ -1227,26 +1365,28 @@ function simularDadosOBD() {
 
 function editarOdometro() {
     const atual = parseInt(localStorage.getItem("car_km")) || 0;
-    const novo = prompt("Digite a quilometragem atual do veículo:", atual);
-    if (novo !== null && !isNaN(novo) && parseInt(novo) > 0) {
-        const kmNovo = parseInt(novo);
-        localStorage.setItem("car_km", kmNovo);
-        localStorage.setItem("car_ultima_data", new Date().toISOString().split('T')[0]);
-
-        if (typeof getVeiculos === 'function') {
-            const vehicles = getVeiculos();
-            const idx = getIdxAtivo();
-            if (vehicles[idx]) {
-                vehicles[idx].km = kmNovo;
-                salvarVeiculos(vehicles);
+    abrirFormularioModal({
+        titulo: 'Atualizar odômetro',
+        campos: [{ id: 'km', rotulo: 'Quilometragem atual do veículo', valor: atual || '', tipo: 'numero' }],
+        aoSalvar: (v) => {
+            const kmNovo = parseInt(String(v.km).replace(/\D/g, ''), 10);
+            if (!(kmNovo > 0)) { showToast('Informe uma quilometragem válida.', 'warning'); return false; }
+            localStorage.setItem("car_km", kmNovo);
+            localStorage.setItem("car_ultima_data", new Date().toISOString().split('T')[0]);
+            if (typeof getVeiculos === 'function') {
+                const vehicles = getVeiculos();
+                const idx = getIdxAtivo();
+                if (vehicles[idx]) {
+                    vehicles[idx].km = kmNovo;
+                    salvarVeiculos(vehicles);
+                }
             }
+            const odoEl = document.getElementById('txt-odometro');
+            if (odoEl) odoEl.innerHTML = kmNovo.toLocaleString() + ' <span style="font-size:0.9rem;color:#aaa;">KM</span><button class="icon-btn" onclick="editarOdometro()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:50%;font-size:12px;cursor:pointer;margin-left:6px;vertical-align:middle;" title="Atualizar odômetro" aria-label="Atualizar odômetro"><i class="fas fa-pen"></i></button>';
+            showToast("Odômetro atualizado para " + kmNovo.toLocaleString() + " KM", "success");
+            if (typeof renderizarDadosGlobais === 'function') renderizarDadosGlobais();
         }
-
-        const odoEl = document.getElementById('txt-odometro');
-        if (odoEl) odoEl.innerHTML = kmNovo.toLocaleString() + ' <span style="font-size:0.9rem;color:#aaa;">KM</span><button onclick="editarOdometro()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:50%;width:28px;height:28px;font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;margin-left:6px;vertical-align:middle;" title="Atualizar odometro"><i class="fas fa-pen"></i></button>';
-        showToast("Odômetro atualizado para " + kmNovo.toLocaleString() + " KM", "success");
-        if (typeof renderizarDadosGlobais === 'function') renderizarDadosGlobais();
-    }
+    });
 }
 
 // Consumo: instantaneo suavizado (media movel) e medio da VIAGEM
@@ -1257,9 +1397,12 @@ function atualizarPainelConsumo() {
     const elInst = document.getElementById('val-instant');
     const elMedio = document.getElementById('val-consumo-medio');
     const elKmRest = document.getElementById('val-km-restantes');
-    const vel = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
+    let vel = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
     let consLh = (typeof getSensorValue === 'function') ? getSensorValue('consumoInstantaneo') : null;
-    const estimado = (consLh === null || consLh === undefined) && leiturasOBD.consumoEsperado > 0;
+    // Sanity físico: fora da faixa dos sensores, trata como sem leitura.
+    if (vel !== null && (!Number.isFinite(vel) || vel < 0 || vel > 260)) vel = null;
+    if (consLh !== null && consLh !== undefined && (!Number.isFinite(consLh) || consLh < 0 || consLh > 30)) consLh = null;
+    const estimado = (consLh === null || consLh === undefined) && leiturasOBD.consumoEsperado > 0 && leiturasOBD.consumoEsperado <= 30;
     if (estimado) consLh = leiturasOBD.consumoEsperado;
     // Suavizacao: o instantaneo de fabrica tambem e filtrado; sem filtro
     // ele pula a cada leitura e nao serve para dirigir.
@@ -1274,7 +1417,7 @@ function atualizarPainelConsumo() {
     }
     _ultimoTickConsumo = agora;
     if (elInst) {
-        if (vel !== null && _consSuave && vel > 5) {
+        if (vel !== null && _consSuave && vel > 5 && (vel / _consSuave) >= 2 && (vel / _consSuave) <= 30) {
             elInst.innerHTML = `${estimado ? '~' : ''}${(vel / _consSuave).toFixed(1)} <small style="font-size:10px">km/L</small>`;
         } else if (_consSuave) {
             elInst.innerHTML = `${estimado ? '~' : ''}${_consSuave.toFixed(1)} <small style="font-size:10px">L/h</small>`;
@@ -1283,7 +1426,8 @@ function atualizarPainelConsumo() {
         }
     }
     const kmLitroReal = calcularKmPorLitro();
-    const kmLitroViagem = (_viagemKm >= 0.5 && _viagemLitros > 0) ? _viagemKm / _viagemLitros : null;
+    const _kmLV = (_viagemKm >= 0.5 && _viagemLitros > 0) ? _viagemKm / _viagemLitros : null;
+    const kmLitroViagem = (_kmLV !== null && _kmLV >= 2 && _kmLV <= 30) ? _kmLV : null; // mesma faixa sã do resto do app
     const kmLitroUsado = kmLitroReal || kmLitroViagem;
     if (elMedio) {
         elMedio.innerHTML = kmLitroUsado
@@ -1682,6 +1826,7 @@ async function inicializarPainelReal() {
     const isBle = tipoConexao === 'ble';
     const baseDelay = isBle ? 500 : 200;
     try {
+        limparHistoricoSessaoDiagnostico(); // sessão nova: sem histórico da anterior
         modoSimulacao = false;
         atualizarBadgeconexao();
         atualizarBotaoSimulacao();
@@ -1826,19 +1971,19 @@ async function iniciarPollingLoop() {
             const tCiclo = performance.now();
             for (const cmd of PIDS_RAPIDOS) {
                 if (modoSimulacao) return;
-                if (pidUnsupported[cmd]) continue;
+                if (!_pidDeveConsultar(cmd)) continue;
                 await sendElmCommand(cmd);
                 await new Promise(r => setTimeout(r, 40));
             }
             if (ciclo % 2 === 1) {
                 for (const cmd of PIDS_MEDIOS) {
                     if (modoSimulacao) return;
-                    if (pidUnsupported[cmd]) continue;
+                    if (!_pidDeveConsultar(cmd)) continue;
                     await sendElmCommand(cmd);
                     await new Promise(r => setTimeout(r, 40));
                 }
             }
-            if (ciclo % 10 === 0 && !pidUnsupported[PID_ODOMETRO]) {
+            if (ciclo % 10 === 0 && _pidDeveConsultar(PID_ODOMETRO)) {
                 await sendElmCommand(PID_ODOMETRO);
             }
             const durCiclo = performance.now() - tCiclo;
@@ -2496,18 +2641,32 @@ function parseObdResponse(response, pidCtx) {
         // Qualquer resposta OBD válida (41.., 49.., 7F..) = adaptador vivo → zera o contador de "link mudo".
         if (/^(4[0-9A-F]|49|7F)/i.test(line)) noDataCount = 0;
 
-        if (line.includes("NO DATA") || line.includes("UNABLE TO CONNECT")) {
+        // Erros do adaptador/barramento (CAN ERROR, BUS ERROR, UNABLE TO
+        // CONNECT, BUFFER FULL, STOPPED, '?'): falha de LINK, não do PID.
+        // Não aposenta sensor, não grava leitura, não trava o parser; no
+        // scan, marca o modo como falho (resultado parcial/indeterminado).
+        if (/CAN ERROR|BUS ERROR|BUS INIT.*ERROR|UNABLE TO CONNECT|BUFFER FULL|DATA ERROR|FB ERROR|^STOPPED$|^\?$/.test(line)) {
             noDataCount++;
-            // Marca o PID específico como não suportado (funciona para QUALQUER PID, não só os mapeados).
-            if (pidCtx) {
+            AGXLogger.log('ELM_ERRO', `Erro do adaptador/barramento: ${line} (comando ${pidCtx || '?'})`);
+            if (_scanResultados && _scanDtcEmAndamento && ['03','07','0A'].includes(pidCtx)) {
+                _scanResultados.falhas = _scanResultados.falhas || {};
+                _scanResultados.falhas[pidCtx] = line;
+                if (pidCtx === '03') _scanResultados.respondeu03 = false;
+            }
+            if (noDataCount >= NO_DATA_THRESHOLD && !modoSimulacao) {
+                noDataCount = 0;
+                _reinicializarElmLeve();
+            }
+            continue;
+        }
+
+        if (line.includes("NO DATA")) {
+            noDataCount++;
+            // Marca o PID específico como não suportado após falhas repetidas.
+            if (pidCtx && /^01[0-9A-F]{2}$/.test(pidCtx)) {
                 pidFailures[pidCtx] = (pidFailures[pidCtx] || 0) + 1;
-                if (!PIDS_ESSENCIAIS.has(pidCtx) && pidFailures[pidCtx] >= PID_FAIL_THRESHOLD && !pidUnsupported[pidCtx]) {
-                    pidUnsupported[pidCtx] = true;
-                    const sIds = (typeof pidToSensorIds !== 'undefined' && pidToSensorIds[pidCtx]) ? pidToSensorIds[pidCtx] : (pidToKey[pidCtx] ? [pidToKey[pidCtx]] : []);
-                    sIds.forEach(id => marcarSensorNaoSuportado(id, pidCtx));
-                    if (pidToKey[pidCtx] && pidSupport[pidToKey[pidCtx]] !== undefined) pidSupport[pidToKey[pidCtx]] = false;
-                    syncPidSupportFromSensorStatus();
-                    AGXLogger.log('PID_UNSUPPORTED', `${pidCtx} não suportado após ${PID_FAIL_THRESHOLD} falhas`);
+                if (!PIDS_ESSENCIAIS.has(pidCtx) && pidFailures[pidCtx] >= PID_FAIL_THRESHOLD) {
+                    aposentarPid(pidCtx, `${PID_FAIL_THRESHOLD} NO DATA`);
                 }
             }
             // NUNCA desconectar por NO DATA. Apenas loga e reajusta o ELM de forma leve.
@@ -2519,7 +2678,11 @@ function parseObdResponse(response, pidCtx) {
             // Painel de scan SÓ reage ao comando 03 em andamento. NO DATA de
             // PID comum não pode virar "sistema normal" nem consumir o aviso.
             if (_scanResultados && _scanDtcEmAndamento) {
-                if (pidCtx === '03') _scanResultados.respondeu03 = false;
+                if (['03','07','0A'].includes(pidCtx)) {
+                    _scanResultados.falhas = _scanResultados.falhas || {};
+                    _scanResultados.falhas[pidCtx] = 'NO DATA';
+                    if (pidCtx === '03') _scanResultados.respondeu03 = false;
+                }
                 continue;
             }
             if (_scanDtcEmAndamento && pidCtx === '03') {
@@ -2545,7 +2708,19 @@ function parseObdResponse(response, pidCtx) {
             const servico = line.split(' ')[1];
             AGXLogger.log('ELM_7F', `Resposta negativa: ${line}`);
             if (servico === '04') _limpezaDtcConfirmada = false;
-            if (_scanResultados && _scanDtcEmAndamento) { continue; }
+            // 7F 01 xx = ECU recusou o PID: não suportado (revalidado
+            // periodicamente, não aposentado para sempre).
+            if (servico === '01' && pidCtx && /^01[0-9A-F]{2}$/.test(pidCtx)) {
+                aposentarPid(pidCtx, 'resposta negativa 7F');
+            }
+            if (_scanResultados && _scanDtcEmAndamento) {
+                if (['03','07','0A'].includes(servico)) {
+                    _scanResultados.falhas = _scanResultados.falhas || {};
+                    _scanResultados.falhas[servico] = line;
+                    if (servico === '03') _scanResultados.respondeu03 = false;
+                }
+                continue;
+            }
             if (servico === '03' && _scanDtcEmAndamento) {
                 _scanDtcEmAndamento = false;
                 const scanActive = document.getElementById('scan-active');
@@ -2626,6 +2801,8 @@ function parseObdResponse(response, pidCtx) {
         }
 
         if (_scanResultados && (line.startsWith("47") || line.startsWith("4A"))) {
+            if (line.startsWith("47")) _scanResultados.respondeu07 = true;
+            else _scanResultados.respondeu0A = true;
             const destino = line.startsWith("47") ? _scanResultados.pendentes : _scanResultados.permanentes;
             extrairDTCsDaLinha(line, line.substring(0, 2)).forEach(c => { if (!destino.includes(c)) destino.push(c); });
             continue;
@@ -2637,7 +2814,7 @@ function parseObdResponse(response, pidCtx) {
         }
         if (line.startsWith("43") && !dtcJaRenderizado) {
             dtcJaRenderizado = true;
-            _scanDtcEmAndamento = false;
+            if (!_scanResultados) _scanDtcEmAndamento = false; // scan completo segue p/ 07/0A
             // Resposta do modo 03: só aqui existem DTCs de verdade.
             // União de todas as linhas 43 (multi-ECU) desta resposta.
             const codigosDetectados = dtcUnidos;
@@ -2654,10 +2831,11 @@ function parseObdResponse(response, pidCtx) {
 
             codigosDetectados.forEach(codigo => {
                 const compat = dtcCompativelComVeiculo(codigo);
-                if (compat.ok) { compativeis.push(codigo); return; }
-                // Código impossível para este veículo: esconde do usuário e
-                // grava no log para avaliação posterior (futuro: enviar ao
-                // nosso banco e melhorar a validação).
+                // Código retornado pela ECU NUNCA é ocultado (ex.: P0A-P0F
+                // em flex): exibe com aviso de incompatibilidade com o
+                // cadastro e grava no log para avaliação.
+                compativeis.push(codigo);
+                if (compat.ok) return;
                 ocultos.push(codigo);
                 if (typeof AGXLogger !== 'undefined') {
                     AGXLogger.dtcIncompativel(codigo, {
@@ -2687,11 +2865,6 @@ function parseObdResponse(response, pidCtx) {
             const resContent = document.getElementById('scan-result-content');
             if (!resContent) continue;
 
-            if (compativeis.length === 0 && ocultos.length > 0) {
-                resContent.innerHTML = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Código incompatível com o veículo cadastrado: ${escapeHtml(ocultos.join(', '))}</div>
-                    <p style="font-size:12px; margin:5px 0 15px;">Esse código pertence a sistema de tração elétrica e não deveria existir neste carro. Confira o combustível no Perfil ou repita a leitura — pode ser erro do adaptador.</p>`;
-                continue;
-            }
             if (compativeis.length === 0) {
                 resContent.innerHTML = `<div style="color:var(--success); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-check-circle"></i> Nenhum código de falha encontrado na ECU.</div>`;
                 continue;
@@ -2707,6 +2880,9 @@ function parseObdResponse(response, pidCtx) {
                 }
             });
 
+            if (ocultos.length) {
+                html += `<p style="font-size:10px; color:var(--warning); margin-top:8px;">Atenção: ${escapeHtml(ocultos.join(', '))} é incompatível com o combustível cadastrado (faixa de tração elétrica), mas foi retornado pela ECU e está exibido acima — confira o cadastro no Perfil ou repita a leitura; pode ser erro do adaptador.</p>`;
+            }
             html += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[4]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
             html += `<button class="btn-main" style="background:var(--danger); color:#fff; font-size:10px; padding:8px 12px; margin-top:8px; margin-left:5px;" onclick="limparDTCs()">🗑 Limpar DTCs</button>`;
             resContent.innerHTML = html;
@@ -3116,7 +3292,7 @@ async function limparDTCs() {
 
 
 function renderizarResultadoScan() {
-    const r = _scanResultados || { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false };
+    const r = _scanResultados || { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false, respondeu07: false, respondeu0A: false, falhas: {} };
     _scanResultados = null;
     _scanDtcEmAndamento = false;
     document.getElementById('scan-active')?.classList.add('hidden');
@@ -3124,14 +3300,22 @@ function renderizarResultadoScan() {
     const resContent = document.getElementById('scan-result-content');
     if (!resContent) return;
 
+    // Nada é ocultado: incompatível com o cadastro (ex.: P0A-P0F em flex)
+    // é exibido com aviso; 'ocultos' aqui = incompatíveis sinalizados.
     const filtrar = (lista) => {
         const ok = [], ocultos = [];
         (lista || []).forEach(c => {
-            const compat = dtcCompativelComVeiculo(c);
-            if (compat.ok) ok.push(c); else ocultos.push(c);
+            ok.push(c);
+            if (!dtcCompativelComVeiculo(c).ok) ocultos.push(c);
         });
         return { ok, ocultos };
     };
+    const modosSemResposta = [
+        !r.respondeu03 ? 'confirmados (03)' : null,
+        !r.respondeu07 ? 'pendentes (07)' : null,
+        !r.respondeu0A ? 'permanentes (0A)' : null
+    ].filter(Boolean);
+    const parcial = modosSemResposta.length > 0;
     const conf = filtrar(r.confirmados);
     const pend = filtrar(r.pendentes);
     const perm = filtrar(r.permanentes);
@@ -3157,7 +3341,11 @@ function renderizarResultadoScan() {
         return s;
     };
 
-    if (!conf.ok.length && !pend.ok.length && !perm.ok.length) {
+    if (!conf.ok.length && !pend.ok.length && !perm.ok.length && parcial) {
+        // Falha parcial NÃO é "limpo": modo que não respondeu é indeterminado.
+        html = `<div style="color:var(--warning); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-exclamation-triangle"></i> Leitura parcial — resultado indeterminado</div>
+            <p style="font-size:12px; margin:5px 0 15px;">Nenhum código nos modos que responderam, mas ${escapeHtml(modosSemResposta.join(', '))} não respondeu(ram). Isso NÃO confirma ausência de falhas — verifique a ignição ligada e repita a leitura.</p>`;
+    } else if (!conf.ok.length && !pend.ok.length && !perm.ok.length) {
         html = `<div style="color:var(--success); font-weight:800; font-size:10px; text-transform:uppercase;"><i class="fas fa-check-circle"></i> Nenhum código de falha — confirmados, pendentes e permanentes limpos.</div>`;
     } else {
         html += secao('Erros confirmados', 'var(--danger)', 'fa-exclamation-triangle', conf.ok,
@@ -3178,9 +3366,12 @@ function renderizarResultadoScan() {
             ${ffLinhas}</div>`;
     }
 
+    if (parcial && (conf.ok.length || pend.ok.length || perm.ok.length)) {
+        html += `<p style="font-size:10px; color:var(--warning); margin-top:8px;">Leitura parcial: ${escapeHtml(modosSemResposta.join(', '))} não respondeu(ram) — podem existir códigos não lidos nesses modos.</p>`;
+    }
     const ocultos = [...conf.ocultos, ...pend.ocultos, ...perm.ocultos];
     if (ocultos.length) {
-        html += `<p style="font-size:10px; color:var(--warning); margin-top:8px;">Código incompatível com o veículo cadastrado foi ocultado: ${escapeHtml([...new Set(ocultos)].join(', '))}. Confira o combustível no Perfil ou repita a leitura.</p>`;
+        html += `<p style="font-size:10px; color:var(--warning); margin-top:8px;">Atenção: ${escapeHtml([...new Set(ocultos)].join(', '))} é incompatível com o combustível cadastrado (faixa de tração elétrica), mas foi retornado pela ECU e está exibido acima — confira o cadastro no Perfil ou repita a leitura.</p>`;
     }
     if (conf.ok.length) {
         html += `<button class="btn-main" style="background:var(--warning); color:#000; font-size:10px; padding:8px 12px; margin-top:8px;" onclick="nav('shop', document.querySelectorAll('.dock-item')[4]); alternarSubAbaPecas('sacola');">Buscar Peças</button>`;
@@ -3211,7 +3402,7 @@ async function _runScannerInterno() {
         }
         _scanDtcEmAndamento = true;
         _scanNoDataShown = false;
-        _scanResultados = { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false };
+        _scanResultados = { confirmados: [], pendentes: [], permanentes: [], freeze: {}, respondeu03: false, respondeu07: false, respondeu0A: false, falhas: {} };
         const etapas = ['03', '07', '0A'];
         for (const cmd of etapas) {
             if (!_scanDtcEmAndamento) return; // desconectou no meio
@@ -3252,7 +3443,7 @@ const SENSORES_OBD = [
     { id: 'cargaMotor', label: 'Carga Motor', icon: '📊', unit: '%', decimals: 0, min: 0, max: 100, critico: [], alerta: [] },
     { id: 'posAcelerador', label: 'Pos. Acelerador', icon: '⬆️', unit: '%', decimals: 0, min: 0, max: 100, critico: [], alerta: [] },
     { id: 'tempArAdmissao', label: 'Temp. Admissão', icon: '💨', unit: '°C', decimals: 1, min: 0, max: 80, critico: [60, 80], alerta: [50, 60] },
-    { id: 'pressaoMAP', label: 'Pressão MAP', icon: '🔴', unit: 'kPa', decimals: 0, min: 0, max: 110, critico: [95, 110], alerta: [80, 95] },
+    { id: 'pressaoMAP', label: 'Pressão MAP', icon: '🔴', unit: 'kPa', decimals: 0, min: 0, max: 255, critico: [95, 255], alerta: [80, 95] },
     { id: 'consumoInstantaneo', label: 'Consumo', icon: '⛽', unit: 'L/h', decimals: 1, min: 0, max: 20, critico: [15, 20], alerta: [10, 15] },
     { id: 'nivelO2', label: 'Sensor O₂', icon: '🫁', unit: 'V', decimals: 2, min: 0, max: 1, critico: [], alerta: [] },
     { id: 'pontoIgnicao', label: 'Ponto Ignição', icon: '⚡', unit: '°', decimals: 1, min: -64, max: 64, critico: [45, 64], alerta: [40, 45] },
@@ -3296,7 +3487,7 @@ function renderizarSensores() {
             label.style.cssText = 'font-size:10px; color:#94a3b8; text-transform:uppercase;';
             label.textContent = `${sDef.icon} ${sDef.label}`;
             const value = document.createElement('div');
-            value.style.cssText = 'font-size:1.1rem; font-weight:800; color:#666;';
+            value.style.cssText = 'font-size:1.1rem; font-weight:800; color:#94a3b8;';
             value.textContent = '--';
             card.appendChild(label);
             card.appendChild(value);
@@ -3306,6 +3497,11 @@ function renderizarSensores() {
         _sensoresCache = { container, count: SENSORES_OBD.length, nodes };
     }
 
+    const _o2TendCard = tendenciaO2Persistente();
+    const _rpmCard = (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null;
+    const _cargaCard = (typeof getSensorValue === 'function') ? getSensorValue('cargaMotor') : null;
+    const _fpHist = sensorHistory.pressaoCombustivel.slice(-10).filter(v => Number.isFinite(v) && v > 0);
+    const _fpMediaCard = _fpHist.length ? _fpHist.reduce((a, b) => a + b, 0) / _fpHist.length : null;
     for (const node of _sensoresCache.nodes) {
         const { s: sDef, card, label, value } = node;
         const st = (typeof sensorStatus !== 'undefined' && sensorStatus[sDef.id]) ? sensorStatus[sDef.id] : 'unknown';
@@ -3313,9 +3509,9 @@ function renderizarSensores() {
 
         if (st === 'unsupported') {
             card.style.borderLeft = '3px solid #333';
-            card.style.opacity = '0.45';
-            label.style.color = '#666';
-            value.style.color = '#666';
+            card.style.opacity = '0.75';
+            label.style.color = '#94a3b8';
+            value.style.color = '#94a3b8';
             value.textContent = 'N\u00e3o suportado';
             continue;
         }
@@ -3332,14 +3528,22 @@ function renderizarSensores() {
         label.style.color = '#94a3b8';
 
         let cor = 'var(--success)';
-        if (sDef.criticoAlto) {
+        if (['nivelO2','o2Sensor1','o2Sensor2','o2Sensor3','o2Sensor4'].includes(sDef.id)) {
+            // Narrowband oscila 0,1-0,9V normalmente: vermelho só fora da
+            // faixa física (0-1V); tendência persistente vira amarelo.
+            if (val < 0 || val > 1) cor = 'var(--danger)';
+            else if ((sDef.id === 'nivelO2' || sDef.id === 'o2Sensor1') && _o2TendCard && (_o2TendCard.rica || _o2TendCard.pobre)) cor = 'var(--warning)';
+        } else if (sDef.id === 'pressaoMAP' && (_rpmCard === null || _rpmCard <= 400 || mapAltoExplicavel(val, _cargaCard))) {
+            cor = 'var(--success)'; // desligado=atmosférico; diesel/boost: MAP alto é o normal
+        } else if (sDef.id === 'pressaoCombustivel') {
+            const av = avaliarPressaoCombustivel(val, { rpm: _rpmCard, carga: _cargaCard, media: _fpMediaCard, amostras: _fpHist.length });
+            if (av && av.nivel === 'critico') cor = 'var(--danger)';
+            else if (av && av.nivel === 'alerta') cor = 'var(--warning)';
+        } else if (sDef.criticoAlto) {
             if ((val >= sDef.critico[0] && val <= sDef.critico[1]) || (val >= sDef.criticoAlto[0] && val <= sDef.criticoAlto[1])) cor = 'var(--danger)';
             else if ((val >= sDef.alerta[0] && val <= sDef.alerta[1]) || (val >= sDef.alertaAlto[0] && val <= sDef.alertaAlto[1])) cor = 'var(--warning)';
         } else {
-            if (sDef.id === 'nivelO2') {
-                if (val < 0.1) cor = 'var(--danger)';
-                else if (val > 0.8) cor = 'var(--warning)';
-            } else if (sDef.critico && sDef.critico.length && ((val >= sDef.critico[0] && val <= sDef.critico[1]) || (sDef.id === 'tensaoBateria' && val <= sDef.critico[1]))) {
+            if (sDef.critico && sDef.critico.length && ((val >= sDef.critico[0] && val <= sDef.critico[1]) || (sDef.id === 'tensaoBateria' && val <= sDef.critico[1]))) {
                 cor = 'var(--danger)';
             } else if (sDef.alerta && sDef.alerta.length && ((val >= sDef.alerta[0] && val <= sDef.alerta[1]) || (sDef.id === 'tensaoBateria' && val <= sDef.alerta[1]))) {
                 cor = 'var(--warning)';
@@ -3376,6 +3580,18 @@ function renderizarDiagnostico() {
     const suportados = (typeof sensorStatus !== 'undefined') ? Object.keys(sensorStatus).filter(k => sensorStatus[k] === 'supported').length : 0;
     const naoSuportados = (typeof sensorStatus !== 'undefined') ? Object.keys(sensorStatus).filter(k => sensorStatus[k] === 'unsupported').length : 0;
     const aguardando = Math.max(0, totalSensores - (typeof sensorStatus !== 'undefined' ? Object.keys(sensorStatus).filter(k => sensorStatus[k] === 'supported' || sensorStatus[k] === 'unsupported').length : 0));
+    const motorLigado = ok('rpm') && L.rpm > 400;
+    const ctxVeiculo = contextoVeiculoDiagnostico();
+    const o2Tend = tendenciaO2Persistente();
+    const _fpHistD = sensorHistory.pressaoCombustivel.slice(-10).filter(v => Number.isFinite(v) && v > 0);
+    const _trimHistD = sensorHistory.fuelTrimSTFT.map((v, i) => (Number.isFinite(v) && Number.isFinite(sensorHistory.fuelTrimLTFT[i])) ? v + sensorHistory.fuelTrimLTFT[i] : null).filter(Number.isFinite).slice(-10);
+    const fpAval = ok('pressaoCombustivel') ? avaliarPressaoCombustivel(L.pressaoCombustivel, {
+        rpm: ok('rpm') ? L.rpm : null,
+        carga: ok('cargaMotor') ? L.cargaMotor : null,
+        trimMedio: _trimHistD.length >= 6 ? _trimHistD.reduce((a, b) => a + b, 0) / _trimHistD.length : null,
+        media: _fpHistD.length ? _fpHistD.reduce((a, b) => a + b, 0) / _fpHistD.length : null,
+        amostras: _fpHistD.length
+    }) : null;
     const diagConfEl = document.getElementById('diag-confianca');
     if (diagConfEl) {
         diagConfEl.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:10px;">
@@ -3431,22 +3647,23 @@ function renderizarDiagnostico() {
         sugestoes.push({ texto: 'Marcha lenta pode estar irregular. Verifique vela de ignição e sensor IAT.', prioridade: 'media' });
     }
 
-    // --- Sensor O₂ ---
-    if (ok('nivelO2') && L.nivelO2 < 0.1) {
+    // --- Sensor O₂: só tendência persistente (média >=8 amostras);
+    // instantâneo oscila 0,1-0,9V normalmente e não confirma mistura.
+    if (motorLigado && o2Tend && o2Tend.pobre) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ com leitura baixa.', detalhe: `${L.nivelO2.toFixed(2)}V — mistura muito pobre` });
+        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ com tendência pobre persistente.', detalhe: `média ${o2Tend.media.toFixed(2)}V em ${o2Tend.amostras} amostras — mistura tendendo pobre` });
         sugestoes.push({ texto: 'Mistura pobre pode indicar vazamento de ar ou injetor entupido.', prioridade: 'media' });
-    } else if (ok('nivelO2') && L.nivelO2 > 0.8) {
+    } else if (motorLigado && o2Tend && o2Tend.rica) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ com leitura alta.', detalhe: `${L.nivelO2.toFixed(2)}V — mistura muito rica` });
+        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ com tendência rica persistente.', detalhe: `média ${o2Tend.media.toFixed(2)}V em ${o2Tend.amostras} amostras — mistura tendendo rica` });
         sugestoes.push({ texto: 'Mistura rica pode indicar injetor vazando, sensor MAP com defeito ou regulador de pressão de combustível travado.', prioridade: 'media' });
-        if (ok('pressaoMAP') && L.pressaoMAP > 95) {
-            sugestoes.push({ texto: `Pressão MAP elevada (${L.pressaoMAP.toFixed(0)} kPa) combinada com leitura rica — forte indício de falha no sensor MAP.`, prioridade: 'alta' });
+        if (ok('pressaoMAP') && L.pressaoMAP > 95 && !mapAltoExplicavel(L.pressaoMAP, ok('cargaMotor') ? L.cargaMotor : null)) {
+            sugestoes.push({ texto: `Pressão MAP elevada (${L.pressaoMAP.toFixed(0)} kPa) combinada com tendência rica — forte indício de falha no sensor MAP.`, prioridade: 'alta' });
         }
     }
 
-    // --- Pressão MAP ---
-    if (ok('pressaoMAP') && L.pressaoMAP > 95) {
+    // --- Pressão MAP (diesel/boost/desligado: alto é normal) ---
+    if (motorLigado && ok('pressaoMAP') && L.pressaoMAP > 95 && !mapAltoExplicavel(L.pressaoMAP, ok('cargaMotor') ? L.cargaMotor : null)) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'Pressão MAP elevada.', detalhe: `${L.pressaoMAP.toFixed(0)} kPa — acima do esperado` });
         sugestoes.push({ texto: 'Possível obstrução na admissão ou válvula EGR travada.', prioridade: 'media' });
@@ -3470,25 +3687,25 @@ function renderizarDiagnostico() {
     const ftStft = L.fuelTrimSTFT;
     const ftLtft = L.fuelTrimLTFT;
 
-    if (ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft > 20 || ftLtft > 20)) {
+    if (motorLigado && ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft > 20 || ftLtft > 20)) {
         nivelGeral = 'critico';
         alertas.push({ nivel: 'critico', msg: 'Fuel Trim muito alto (mistura pobre)!', detalhe: `STFT: ${ftStft > 0 ? '+' : ''}${ftStft.toFixed(1)}% | LTFT: ${ftLtft > 0 ? '+' : ''}${ftLtft.toFixed(1)}%` });
         sugestoes.push({ texto: 'ECU adicionando muita correção. Possíveis causas: vazamento de ar na admissão, injetor entupido, sensor MAP/MAF sujo ou descalibrado, ou baixa pressão de combustível.', prioridade: 'alta' });
-        if (ok('pressaoMAP') && L.pressaoMAP > 95) {
+        if (ok('pressaoMAP') && L.pressaoMAP > 95 && !mapAltoExplicavel(L.pressaoMAP, ok('cargaMotor') ? L.cargaMotor : null)) {
             sugestoes.push({ texto: `Pressão MAP elevada (${L.pressaoMAP.toFixed(0)} kPa) — pode indicar obstrução na admissão ou sensor MAP com defeito. Verifique dutos, filtro de ar e conexões.`, prioridade: 'alta' });
         }
-        if (L.nivelO2 > 0.6) {
-            sugestoes.push({ texto: `Sensor O₂ lendo rico (${L.nivelO2.toFixed(2)}V) mas fuel trim está pobre — possível sensor MAP reportando pressão incorreta à ECU.`, prioridade: 'alta' });
+        if (o2Tend && o2Tend.rica) {
+            sugestoes.push({ texto: `Sensor O₂ com tendência rica (média ${o2Tend.media.toFixed(2)}V) mas fuel trim está pobre — possível sensor MAP reportando pressão incorreta à ECU.`, prioridade: 'alta' });
         }
-    } else if (ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft < -20 || ftLtft < -20)) {
+    } else if (motorLigado && ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft < -20 || ftLtft < -20)) {
         nivelGeral = 'critico';
         alertas.push({ nivel: 'critico', msg: 'Fuel Trim muito baixo (mistura rica)!', detalhe: `STFT: ${ftStft > 0 ? '+' : ''}${ftStft.toFixed(1)}% | LTFT: ${ftLtft > 0 ? '+' : ''}${ftLtft.toFixed(1)}%` });
         sugestoes.push({ texto: 'ECU reduzindo muita correção. Possíveis causas: injetor vazando, regulador de pressão com defeito, sensor MAP descalibrado ou sensor O₂ descalibrado.', prioridade: 'alta' });
-    } else if (ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft > 10 || ftLtft > 10)) {
+    } else if (motorLigado && ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft > 10 || ftLtft > 10)) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'Fuel Trim elevado (tendência pobre).', detalhe: `STFT: ${ftStft > 0 ? '+' : ''}${ftStft.toFixed(1)}% | LTFT: ${ftLtft > 0 ? '+' : ''}${ftLtft.toFixed(1)}%` });
         sugestoes.push({ texto: 'Mistura lean. Verificar filtro de ar, conexões da admissão e limpeza dos bicos injetores.', prioridade: 'media' });
-    } else if (ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft < -10 || ftLtft < -10)) {
+    } else if (motorLigado && ok('fuelTrimSTFT','fuelTrimLTFT') && (ftStft < -10 || ftLtft < -10)) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'Fuel Trim baixo (tendência rica).', detalhe: `STFT: ${ftStft > 0 ? '+' : ''}${ftStft.toFixed(1)}% | LTFT: ${ftLtft > 0 ? '+' : ''}${ftLtft.toFixed(1)}%` });
         sugestoes.push({ texto: 'Mistura rica. Verificar se injetores estão vazando ou sensor O₂ está com leitura correta.', prioridade: 'media' });
@@ -3502,19 +3719,16 @@ function renderizarDiagnostico() {
         sugestoes.push({ texto: 'Verifique o sensor de temperatura ambiente (PID 0146) com multímetro. Se estiver fora de faixa (tipicamente -40°C a +125°C), substitua-o. Após a correção, refaça o diagnóstico.', prioridade: 'alta' });
     }
 
-    // --- PRESSÃO DE COMBUSTÍVEL ---
-    if (ok('pressaoCombustivel') && L.pressaoCombustivel < 250) {
+    // --- PRESSÃO DE COMBUSTÍVEL (contexto: desligado não alerta;
+    // crítico exige persistência/demanda — ver avaliarPressaoCombustivel)
+    if (fpAval && fpAval.nivel === 'critico') {
         nivelGeral = 'critico';
-        alertas.push({ nivel: 'critico', msg: 'Pressão de combustível baixa!', detalhe: `${L.pressaoCombustivel.toFixed(0)} kPa (mínimo: 300 kPa)` });
-        sugestoes.push({ texto: 'Bomba de combustível fraca, filtro entupido ou regulador de pressão com defeito.', prioridade: 'alta' });
-    } else if (ok('pressaoCombustivel') && L.pressaoCombustivel < 300) {
+        alertas.push({ nivel: 'critico', msg: 'Pressão de combustível fora da faixa!', detalhe: `${L.pressaoCombustivel.toFixed(0)} kPa — ${fpAval.motivo}` });
+        sugestoes.push({ texto: 'Confirme com manômetro; bomba, filtro ou regulador de pressão a verificar.', prioridade: 'alta' });
+    } else if (fpAval && fpAval.nivel === 'alerta') {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Pressão de combustível abaixo do ideal.', detalhe: `${L.pressaoCombustivel.toFixed(0)} kPa` });
-        sugestoes.push({ texto: 'Verificar filtro de combustível e bomba. Pode causar falhas em alta rotação.', prioridade: 'media' });
-    } else if (ok('pressaoCombustivel') && L.pressaoCombustivel > 500) {
-        if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Pressão de combustível alta demais.', detalhe: `${L.pressaoCombustivel.toFixed(0)} kPa (máximo: 450 kPa)` });
-        sugestoes.push({ texto: 'Retorno de combustível bloqueado ou regulador de pressão travado. Pode danificar injetores.', prioridade: 'alta' });
+        alertas.push({ nivel: 'alerta', msg: 'Pressão de combustível a acompanhar.', detalhe: `${L.pressaoCombustivel.toFixed(0)} kPa — ${fpAval.motivo}` });
+        sugestoes.push({ texto: 'Acompanhe persistência e comportamento sob carga antes de trocar peça.', prioridade: 'media' });
     }
 
     // --- TEMP. PÓS-CATALISADOR ---
@@ -3584,7 +3798,7 @@ function renderizarDiagnostico() {
     // --- Sensor O₂ (B1S1 vs B1S2) ---
     if (ok('o2Sensor1','o2Sensor2') && L.o2Sensor1 > 0.01 && L.o2Sensor2 > 0.01) {
         const diffO2 = Math.abs(L.o2Sensor1 - L.o2Sensor2);
-        if (diffO2 < 0.1 && L.o2Sensor1 > 0.6) {
+        if (motorLigado && diffO2 < 0.1 && o2Tend && o2Tend.rica) {
             if (nivelGeral !== 'critico') nivelGeral = 'alerta';
             alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ traseiro alto.', detalhe: `B1S1: ${L.o2Sensor1.toFixed(2)}V | B1S2: ${L.o2Sensor2.toFixed(2)}V` });
             sugestoes.push({ texto: 'Sensor O₂ traseiro alto pode indicar catalisador degradado. Verifique a eficiência do catalisador.', prioridade: 'media' });
@@ -3615,27 +3829,27 @@ function renderizarDiagnostico() {
     }
 
     // --- 3. MAP × CARGA DO MOTOR ---
-    if (L.pressaoMAP > 95 && L.cargaMotor < 30) {
+    if (motorLigado && !ctxVeiculo.diesel && L.pressaoMAP > 95 && L.cargaMotor < 30) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'MAP alto com carga baixa!', detalhe: `MAP: ${L.pressaoMAP.toFixed(0)} kPa | Carga: ${L.cargaMotor.toFixed(0)}%` });
         sugestoes.push({ texto: 'Com carga baixa (marcha lenta/pouca aceleração), a pressão MAP deveria ser baixa (~30-50 kPa). Valor alto indica obstrução na admissão, válvula EGR travada aberta ou sensor MAP descalibrado.', prioridade: 'alta' });
-    } else if (L.pressaoMAP < 25 && L.cargaMotor > 70) {
+    } else if (motorLigado && L.pressaoMAP < 25 && L.cargaMotor > 70) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'MAP muito baixo com carga alta!', detalhe: `MAP: ${L.pressaoMAP.toFixed(0)} kPa | Carga: ${L.cargaMotor.toFixed(0)}%` });
         sugestoes.push({ texto: 'Com carga alta, a pressão MAP deveria ser mais alta (~80-100 kPa). Valor muito baixo pode indicar vazamento grande na admissão ou sensor MAP com defeito.', prioridade: 'alta' });
     }
 
     // --- 4. PRESSÃO COMBUSTÍVEL × FUEL TRIM ---
-    if (L.pressaoCombustivel > 0 && L.pressaoCombustivel < 300 && (ftStft > 15 || ftLtft > 15)) {
+    if (motorLigado && fpAval && (fpAval.nivel === 'alerta' || fpAval.nivel === 'critico') && L.pressaoCombustivel < 300 && (ftStft > 15 || ftLtft > 15)) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'Pressão de combustível baixa + Fuel Trim pobre!', detalhe: `Combustível: ${L.pressaoCombustivel.toFixed(0)} kPa | STFT: ${ftStft > 0 ? '+' : ''}${ftStft.toFixed(1)}%` });
         sugestoes.push({ texto: 'Pressão de combustível abaixo do ideal (mínimo 300 kPa) combinada com fuel trim pobre indica que a ECU está compensando falta de combustível. Causa provável: bomba de combustível fraca ou filtro entupido.', prioridade: 'alta' });
     }
 
     // --- 5. CATALISADOR × FUEL TRIM × O2 ---
-    if (L.tempCatalisador > 750 && (ftStft < -15 || ftLtft < -15) && L.nivelO2 > 0.7) {
+    if (motorLigado && L.tempCatalisador > 750 && (ftStft < -15 || ftLtft < -15) && o2Tend && o2Tend.rica) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Catalisador quente + mistura rica + O₂ alto!', detalhe: `Catalisador: ${L.tempCatalisador.toFixed(0)}°C | Fuel Trim: ${ftStft.toFixed(1)}% | O₂: ${L.nivelO2.toFixed(2)}V` });
+        alertas.push({ nivel: 'alerta', msg: 'Catalisador quente + mistura rica + O₂ alto!', detalhe: `Catalisador: ${L.tempCatalisador.toFixed(0)}°C | Fuel Trim: ${ftStft.toFixed(1)}% | O₂ média: ${o2Tend.media.toFixed(2)}V` });
         sugestoes.push({ texto: 'Combustível não queimado está chegando ao catalisador e superaquecendo-o. Causa provável: injetor(es) vazando(s), velas com defeito ou bobina de ignição com problema. Verifique cada injetor individualmente.', prioridade: 'alta' });
     }
 
@@ -3650,8 +3864,8 @@ function renderizarDiagnostico() {
     if (L.tensaoBateria > 0 && L.tensaoBateria < 12.0) {
         const leiturasQuestionaveis = [];
         if (L.tempAmbiente > 45) leiturasQuestionaveis.push('tempAmbiente');
-        if (L.nivelO2 > 0.9 || L.nivelO2 < 0.05) leiturasQuestionaveis.push('sensorO2');
-        if (L.pressaoMAP > 100) leiturasQuestionaveis.push('pressaoMAP');
+        if (o2Tend && (o2Tend.rica || o2Tend.pobre)) leiturasQuestionaveis.push('sensorO2');
+        if (L.pressaoMAP > 100 && !mapAltoExplicavel(L.pressaoMAP, L.cargaMotor)) leiturasQuestionaveis.push('pressaoMAP');
         if (L.fuelTrimSTFT > 25 || L.fuelTrimSTFT < -25) leiturasQuestionaveis.push('fuelTrim');
         if (leiturasQuestionaveis.length > 0) {
             if (nivelGeral !== 'critico') nivelGeral = 'alerta';
@@ -3668,9 +3882,9 @@ function renderizarDiagnostico() {
     }
 
     // --- 9. O2 Pobre + FUEL TRIM Rico (contradição) ---
-    if (L.nivelO2 < 0.2 && (ftStft < -15 || ftLtft < -15)) {
+    if (motorLigado && o2Tend && o2Tend.pobre && (ftStft < -15 || ftLtft < -15)) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
-        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ pobre mas Fuel Trim rico!', detalhe: `O₂: ${L.nivelO2.toFixed(2)}V (pobre) | STFT: ${ftStft.toFixed(1)}% (rico)` });
+        alertas.push({ nivel: 'alerta', msg: 'Sensor O₂ pobre mas Fuel Trim rico!', detalhe: `O₂ média: ${o2Tend.media.toFixed(2)}V (tendência pobre) | STFT: ${ftStft.toFixed(1)}% (rico)` });
         sugestoes.push({ texto: 'Leitura contraditória: O₂ indica mistura pobre mas ECU está reduzendo injeção (rico). Possível sensor O₂ descalibrado ou com atraso de resposta. Verifique o sensor O₂ com scanner avançado.', prioridade: 'alta' });
     }
 
@@ -3771,10 +3985,10 @@ function renderizarDiagnostico() {
         const causas = [];
         if (statusConsumo === 'alto' || statusConsumo === 'levemente_alto') {
             if (Math.abs(L.fuelTrimLTFT) > 10) causas.push({ texto: 'Fuel Trim descalibrado — ECU compensando falha na mistura', icon: '🔧' });
-            if (L.nivelO2 < 0.15 || L.nivelO2 > 0.85) causas.push({ texto: 'Sensor O₂ com leitura fora do ideal — possível descalibração', icon: '🫁' });
-            if (L.pressaoMAP > 95 || L.pressaoMAP < 30) causas.push({ texto: 'Sensor MAP fora do esperado — pode estar descalibrado ou com obstrução', icon: '🔴' });
+            if (o2Tend && (o2Tend.rica || o2Tend.pobre)) causas.push({ texto: 'Sensor O₂ com tendência persistente fora do ideal — possível descalibração', icon: '🫁' });
+            if ((L.pressaoMAP > 95 && !mapAltoExplicavel(L.pressaoMAP, L.cargaMotor)) || (motorLigado && L.pressaoMAP < 30 && L.cargaMotor > 30)) causas.push({ texto: 'Sensor MAP fora do esperado — pode estar descalibrado ou com obstrução', icon: '🔴' });
             if (L.tempMotor < 82) causas.push({ texto: 'Motor não está atingindo temperatura operacional — termostato travado aberto', icon: '🌡️' });
-            if (L.pressaoCombustivel < 300) causas.push({ texto: 'Pressão de combustível baixa — bomba ou filtro', icon: '⛽' });
+            if (fpAval && (fpAval.nivel === 'alerta' || fpAval.nivel === 'critico') && L.pressaoCombustivel < 300) causas.push({ texto: 'Pressão de combustível baixa — bomba ou filtro', icon: '⛽' });
             if (L.tempArAdmissao > 50) causas.push({ texto: 'Ar de admissão quente — intercooler ou dutos com problema', icon: '💨' });
             if (L.deslizamentoEmbreagem > 8) causas.push({ texto: 'Embreagem deslizando — RPM não converte em movimento', icon: '🔗' });
                 if (L.tempCatalisador > 750) causas.push({ texto: 'Catalisador quente demais — possível entupimento', icon: '🔥' });
@@ -4028,7 +4242,7 @@ function gerarContextoIA() {
     let veiculo = null;
     try {
         const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
-        if (v) veiculo = { id: v.id || null, marca: v.marca || null, modelo: v.modelo || null, ano: v.ano || null };
+        if (v) veiculo = { id: v.id || null, marca: v.marca || null, modelo: v.modelo || null, ano: v.ano || null, motor: v.motor || null, combustivel: v.combustivel || null };
     } catch(e) {}
     const vMil = (typeof getSensorValue === 'function') ? getSensorValue('statusMIL') : null;
     const vQtd = (typeof getSensorValue === 'function') ? getSensorValue('qtdDTCs') : null;
@@ -4142,15 +4356,26 @@ function interpretarContextoIA(ctx) {
     if (tem('pressaoCombustivel')) {
         const pc = val('pressaoCombustivel');
         const sPc = H['pressaoCombustivel'];
-        if (pc < 300 && sPc && sPc.amostras >= 5 && sPc.media < 300) hipoteses.push({ titulo: 'Pressao de combustivel abaixo do esperado (persistente)', confianca: 'media',
-            motivo: 'Leituras repetidas abaixo do esperado: bomba, filtro ou regulador. Confirmar com manometro antes de concluir.' });
+        const rpmPc = tem('rpm') ? val('rpm') : null;
+        if (rpmPc === null || rpmPc <= 400) {
+            pontos.push('Pressao de combustivel sem diagnostico com motor desligado/em partida (pressao residual).');
+        } else if (pc < 300 && sPc && sPc.amostras >= 5 && sPc.media < 300) hipoteses.push({ titulo: 'Pressao de combustivel abaixo do esperado (persistente)', confianca: 'media',
+            motivo: 'Leituras repetidas abaixo do esperado com motor ligado: bomba, filtro ou regulador. Confirmar com manometro antes de concluir.' });
         else if (pc < 300) pontos.push('Pressao de combustivel baixa nesta leitura; aguardando repeticao para virar hipotese.');
     } else {
         insuficientes.push('analise do sistema de combustivel por pressao (sensor nao suportado)');
     }
     if (tem('pressaoMAP')) {
         const mp = val('pressaoMAP');
-        if (mp > 95) pontos.push('MAP elevado: investigar admissao/EGR antes de atribuir a compressao.');
+        const vCtx = (ctx && ctx.veiculo) ? ctx.veiculo : {};
+        const textoV = [vCtx.marca, vCtx.modelo, vCtx.motor].filter(Boolean).join(' ');
+        const ehDiesel = normalizarCombustivel(vCtx.combustivel) === 'Diesel' || /\bdiesel\b|\btdi\b|\bhdi\b|\bdci\b/i.test(textoV);
+        const ehTurbo = /turbo|\btsi\b|t-?jet|\bthp\b|ecoboost|\bt270\b|\bt200\b/i.test(textoV);
+        const cargaMp = tem('cargaMotor') ? val('cargaMotor') : null;
+        const rpmMp = tem('rpm') ? val('rpm') : null;
+        if (mp > 95 && rpmMp !== null && rpmMp > 400 && !ehDiesel && !(ehTurbo && cargaMp !== null && cargaMp >= 30)) {
+            pontos.push('MAP elevado fora do contexto diesel/boost: investigar admissao/EGR antes de atribuir a compressao.');
+        }
     } else {
         insuficientes.push('analise de carga/vacuo por MAP (sensor nao suportado; normal em alguns motores speed-density)');
     }
@@ -4758,11 +4983,14 @@ async function registrarAbastecimentoManual(prefill) {
     const modal = document.createElement('div');
     modal.className = 'modal-overlay';
     modal.id = 'modal-abast';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Registrar abastecimento');
     modal.innerHTML = `
         <div class="modal-content glass-card" style="max-width:420px; max-height:85vh; overflow-y:auto; padding:20px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                 <h4 style="margin:0; color:var(--accent);">REGISTRAR ABASTECIMENTO</h4>
-                <button onclick="fecharModalAbast()" style="background:none; border:none; color:#94a3b8; font-size:1.2rem; cursor:pointer;">✕</button>
+                <button class="icon-btn" onclick="fecharModalAbast()" style="background:none; border:none; color:#94a3b8; font-size:1.2rem; cursor:pointer;" aria-label="Fechar registro de abastecimento">✕</button>
             </div>
 
             <div style="margin-bottom:12px;">
@@ -4820,7 +5048,7 @@ async function registrarAbastecimentoManual(prefill) {
                 <button class="btn-main" onclick="confirmarAbastecimento()" style="padding:10px;">Salvar</button>
             </div>
 
-            ${posicao ? `<div style="font-size:10px; color:#666; margin-top:8px; text-align:center;">📍 Localização detectada (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:10px; color:#666; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
+            ${posicao ? `<div style="font-size:10px; color:#94a3b8; margin-top:8px; text-align:center;">📍 Localização detectada (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:10px; color:#94a3b8; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
         </div>
     `;
     document.body.appendChild(modal);
@@ -4928,8 +5156,18 @@ function calcularKmPorLitro() {
     const validos = abastecimentos.filter(a => Number.isFinite(Number(a.km)) && Number.isFinite(Number(a.litros)) && Number(a.litros) > 0);
     if (validos.length < 2) return null;
     const ordenado = [...validos].sort((a, b) => Number(a.km) - Number(b.km));
-    let totalKm = Number(ordenado[ordenado.length - 1].km) - Number(ordenado[0].km);
-    let totalLitros = ordenado.slice(1).reduce((sum, a) => sum + Number(a.litros), 0);
+    // Por intervalo, com sanity: intervalo absurdo (km digitado errado,
+    // litros trocados) não contamina a média mesmo se o total parecer são.
+    let totalKm = 0, totalLitros = 0;
+    for (let i = 1; i < ordenado.length; i++) {
+        const dKm = Number(ordenado[i].km) - Number(ordenado[i - 1].km);
+        const litros = Number(ordenado[i].litros);
+        if (dKm <= 0 || litros <= 0) continue;
+        const kmLIntervalo = dKm / litros;
+        if (kmLIntervalo < 2 || kmLIntervalo > 30) continue; // mesma faixa sã do resto do app
+        totalKm += dKm;
+        totalLitros += litros;
+    }
     if (totalLitros < 1 || totalKm < 1) return null;
     const kmL = totalKm / totalLitros;
     if (kmL < 2 || kmL > 30) return null;
@@ -4975,7 +5213,9 @@ function calcularPerfilPostos() {
         p.mediaOscilacaoO2 = media(p.historico.map(s => s.o2Oscilacao), 0);
 
         const temDados = [p.mediaFuelTrim, p.mediaConsumo, p.mediaOscilacaoO2, p.mediaMAP].some(v => v !== null);
-        if (!temDados) { p.qualidade = null; return; }
+        // Um único snapshot não penaliza posto: qualidade só com
+        // persistência (>=2 abastecimentos com dados neste posto).
+        if (!temDados || p.abastecimentos < 2) { p.qualidade = null; p.amostrasInsuficientes = true; return; }
         let penalidades = 0;
         if (p.mediaFuelTrim !== null) {
             if (p.mediaFuelTrim > 15) penalidades += 30;
@@ -4988,7 +5228,7 @@ function calcularPerfilPostos() {
             else if (p.mediaConsumo > 8) penalidades += 8;
         }
         if (p.mediaOscilacaoO2 !== null && p.mediaOscilacaoO2 < 3) penalidades += 15;
-        if (p.mediaMAP !== null && p.mediaMAP > 80) penalidades += 10;
+        if (p.mediaMAP !== null && p.mediaMAP > 80 && !contextoVeiculoDiagnostico().diesel && !contextoVeiculoDiagnostico().turbo) penalidades += 10;
         p.qualidade = Math.max(0, 100 - penalidades);
         if (p.abastecimentos >= 2 && p.qualidade > melhorQualidade) melhorQualidade = p.qualidade;
     });
@@ -5034,11 +5274,19 @@ function analisarQualidadeCombustivel() {
     if ((v ? v.id : null) !== B.veiculoId) return null;
     if (Date.now() - B.timestamp > 7 * 24 * 60 * 60 * 1000) return null;
 
+    // Atual por MÉDIA persistente do histórico, não snapshot único:
+    // uma leitura transitória não penaliza o posto. Trim exige >=5
+    // amostras (critério do copiloto); O2, >=8. Consumo instantâneo
+    // sem histórico não entra no índice.
+    const _mediaHist = (id, min) => {
+        const vals = sensorHistory[id].slice(-15).filter(x => Number.isFinite(x));
+        return vals.length >= min ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    };
     const atual = {
-        fuelTrimSTFT: _snapVal('fuelTrimSTFT', 2),
-        fuelTrimLTFT: _snapVal('fuelTrimLTFT', 2),
-        consumo: _snapVal('consumoRealLh', 2),
-        nivelO2: _snapVal('nivelO2', 3),
+        fuelTrimSTFT: _mediaHist('fuelTrimSTFT', 5),
+        fuelTrimLTFT: _mediaHist('fuelTrimLTFT', 5),
+        consumo: null,
+        nivelO2: _mediaHist('nivelO2', 8),
         pressaoMAP: _snapVal('pressaoMAP', 0),
         pontoIgnicao: _snapVal('pontoIgnicao', 1)
     };
@@ -5155,7 +5403,7 @@ function renderizarQualidadeCombustivel() {
                         <div style="background:rgba(255,255,255,0.03); padding:8px; border-radius:6px; text-align:center; border-top:2px solid ${c};">
                             <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">${item.label}</div>
                             <div style="font-size:1rem; font-weight:800; color:${c};">${item.score === null ? '--' : item.score.toFixed(0)}</div>
-                            ${item.delta ? `<div style="font-size:7px; color:#666;">Δ ${item.delta}</div>` : ''}
+                            ${item.delta ? `<div style="font-size:7px; color:#94a3b8;">Δ ${item.delta}</div>` : ''}
                         </div>
                     `;
                 }).join('')}

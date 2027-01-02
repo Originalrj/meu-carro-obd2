@@ -33,7 +33,7 @@
                 <div id="stat-tipo-conexao" class="stat-mini"><i class="fas fa-satellite-dish"></i> ELM327</div>
             </div>
 
-            <div id="banner-scanner" style="background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);border-radius:12px;padding:12px;margin:10px 0;font-size:12px;line-height:1.5;color:#cbd5e1;">
+            <div id="banner-scanner" class="hidden" style="background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);border-radius:12px;padding:12px;margin:10px 0;font-size:12px;line-height:1.5;color:#cbd5e1;">
                 <strong style="color:#93c5fd;">🔵 Ainda não tem o scanner?</strong><br>
                 O app lê seu carro pelo <strong>ELM327 Bluetooth</strong> — aquele adaptador azul baratinho que pluga embaixo do painel. Sem ele, você usa manutenção, peças, FIPE e mapa; com ele, destrava sensores e diagnóstico ao vivo.
                 <div style="display:flex;gap:8px;margin-top:10px;">
@@ -53,7 +53,7 @@
                 </div>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:15px;">
+            <div class="dash-tiles" style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:15px;">
                 <div class="glass-card" style="padding:10px; text-align:center; border-bottom: 3px solid #ff0055; margin-bottom:0">
                     <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">TEMP. MOTOR</span>
                     <div style="font-size:1.1rem; font-weight:800; color:var(--text)" id="temp-value">--</div>
@@ -68,7 +68,7 @@
                 </div>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px;">
+            <div class="dash-tiles" style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px;">
                 <div class="glass-card" style="padding:12px; background: rgba(0, 255, 170, 0.05); margin-bottom:0; text-align:center;">
                     <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">Consumo Médio</span>
                     <div id="val-consumo-medio" style="font-size:1.1rem; font-weight:800; color:var(--success)">-- <small style="font-size:11px">km/L</small></div>
@@ -109,7 +109,7 @@
             </div>
 
             <!-- Modal Novo Registro Manutenção -->
-            <div id="modal-maint-wrapper" class="modal-overlay hidden">
+            <div id="modal-maint-wrapper" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Registro de manutenção">
                 <div class="modal-content glass-card">
                     <div style="text-align:center; margin-bottom:15px;">
                         <h4 id="maint-modal-titulo" style="margin:0; color:var(--accent); letter-spacing:1px;">NOVO REGISTRO</h4>
@@ -285,6 +285,8 @@
         <div id="scr-profile" class="screen">
             <h3>Perfil do Veículo</h3>
 
+            <details class="perfil-secao" id="secao-perfil-veiculo" open>
+                <summary>Veículo</summary>
             <!-- SELETOR DE VEÍCULO -->
             <div class="glass-card" style="border-left:4px solid var(--accent)">
                 <div style="display:flex; align-items:center; gap:15px">
@@ -295,25 +297,21 @@
                         <select id="inp-vehicle-selector" onchange="trocarVeiculo(this.value)" style="width:100%; background:transparent; border:none; color:var(--text); font-weight:800; font-size:1.1rem; text-transform:uppercase; cursor:pointer; padding:2px 0; appearance:none; -webkit-appearance:none;">
                             <option value="">VEÍCULO NÃO CONFIGURADO</option>
                         </select>
-                        <div style="font-size:11px; opacity:0.6" id="lbl-veiculo-ano">Ano: --</div>
+                        <div style="font-size:12px; color:#94a3b8" id="lbl-veiculo-ano">Ano: --</div>
                         <div style="font-size:11px; color:var(--warning); margin-top:4px;" id="lbl-placa-container" class="hidden">Placa: <span id="lbl-placa" style="font-weight:700;">--</span></div>
                         <div style="font-size:11px; color:var(--accent); margin-top:2px;" id="lbl-vin-container" class="hidden">VIN: <span id="lbl-vin" style="font-family:monospace">--</span></div>
                     </div>
                     <div style="flex-shrink:0; display:flex; gap:6px;">
-                        <button onclick="editarVeiculoAtivo()" id="btn-editar-veiculo" class="hidden" style="background:none; border:1px solid rgba(0,242,255,0.3); color:var(--accent); border-radius:8px; padding:6px 10px; cursor:pointer; font-size:11px; display:flex; align-items:center; gap:4px;" title="Editar veículo">
+                        <button onclick="editarVeiculoAtivo()" id="btn-editar-veiculo" class="hidden" style="background:none; border:1px solid rgba(0,242,255,0.3); color:var(--accent); border-radius:8px; padding:6px 10px; cursor:pointer; font-size:11px; display:flex; align-items:center; gap:4px;" title="Editar veículo" aria-label="Editar veículo">
                             <i class="fas fa-pen"></i><span class="hidden-mobile">Editar</span>
                         </button>
-                        <button onclick="excluirVeiculoAtivo()" id="btn-excluir-veiculo" class="hidden" style="background:none; border:1px solid rgba(239,68,68,0.3); color:var(--danger); border-radius:8px; padding:6px 10px; cursor:pointer; font-size:11px; display:flex; align-items:center; gap:4px;" title="Excluir veículo">
+                        <button onclick="excluirVeiculoAtivo()" id="btn-excluir-veiculo" class="hidden" style="background:none; border:1px solid rgba(239,68,68,0.3); color:var(--danger); border-radius:8px; padding:6px 10px; cursor:pointer; font-size:11px; display:flex; align-items:center; gap:4px;" title="Excluir veículo" aria-label="Excluir veículo">
                             <i class="fas fa-trash-alt"></i><span class="hidden-mobile">Excluir</span>
                         </button>
                     </div>
                 </div>
             </div>
 
-            <div id="perfil-documentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
-            <div id="perfil-custo" class="glass-card" style="margin-top:10px; padding:14px;"></div>
-            <div id="perfil-lancamentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
-            <div id="perfil-saude-tendencia" class="glass-card" style="margin-top:10px; padding:14px;"></div>
             <div id="fipe-perfil-card" class="glass-card" style="margin-top:10px; padding:14px;"><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div><div style="font-size:12px;color:#cbd5e1;">Carregando…</div></div>
 
             <!-- BOTÃO ADICIONAR / FECHAR -->
@@ -358,12 +356,20 @@
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                         <div>
                             <label for="inp-prof-placa">Placa</label>
-                            <input type="text" id="inp-prof-placa" placeholder="ABC1D23" maxlength="7" style="text-transform:uppercase;">
+                            <input type="text" id="inp-prof-placa" placeholder="ABC1D23" maxlength="7" style="text-transform:uppercase;" oninput="atualizarUfLicenciamentoPelaPlaca()">
                         </div>
                         <div>
                             <label for="inp-prof-vin">Chassi / VIN</label>
                             <input type="text" id="inp-prof-vin" placeholder="17 caracteres" maxlength="17" style="text-transform:uppercase;">
                         </div>
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label for="inp-prof-uf-licenciamento">UF de licenciamento</label>
+                        <select id="inp-prof-uf-licenciamento" onchange="confirmarUfLicenciamentoManual()">
+                            <option value="">Selecione (padrão: UF da placa)</option>
+                            <option>AC</option><option>AL</option><option>AP</option><option>AM</option><option>BA</option><option>CE</option><option>DF</option><option>ES</option><option>GO</option><option>MA</option><option>MT</option><option>MS</option><option>MG</option><option>PA</option><option>PB</option><option>PR</option><option>PE</option><option>PI</option><option>RJ</option><option>RN</option><option>RS</option><option>RO</option><option>RR</option><option>SC</option><option>SP</option><option>SE</option><option>TO</option>
+                        </select>
+                        <small style="color:#94a3b8; display:block; margin-top:4px;">Onde o carro paga IPVA e licenciamento. Pode ser diferente da UF da faixa da placa (ex.: placa da PB, licenciado no RJ).</small>
                     </div>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
@@ -407,6 +413,20 @@
                 </div>
             </div>
 
+            </details>
+
+            <details class="perfil-secao" id="secao-perfil-documentos" open>
+                <summary>Documentos e custos</summary>
+                <div class="perfil-grid">
+            <div id="perfil-documentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+            <div id="perfil-custo" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+            <div id="perfil-lancamentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+            <div id="perfil-saude-tendencia" class="glass-card" style="margin-top:10px; padding:14px;"></div>
+                </div>
+            </details>
+
+            <details class="perfil-secao" id="secao-perfil-backup">
+                <summary>Backup e ajustes</summary>
             <!-- BACKUP (sempre visível) -->
             <div class="glass-card" style="margin-top:10px;">
                 <div style="font-weight:700; font-size:13px; color:var(--accent); margin-bottom:5px;"><i class="fas fa-database"></i> Backup e Transferência de Dados</div>
@@ -482,71 +502,14 @@
                     </div>
                 </div>
             </div>
+            </details>
+
         </div>
 
-    </div>
-
-    <!-- MODAL ONBOARDING -->
-    <div id="modal-onboarding" class="modal-overlay hidden">
-        <div class="modal-content glass-card">
-            <div style="text-align:center; margin-bottom:15px;">
-                <div style="font-size:2rem; margin-bottom:5px;">🚗</div>
-                <h4 style="margin:0; color:var(--accent); letter-spacing:1px;">CONFIGURAR VEÍCULO</h4>
-                <p style="font-size:11px; color:#94a3b8; margin:5px 0 0 0;">Vamos registrar os dados iniciais do seu veículo</p>
-            </div>
-            
-            <div style="margin-bottom:10px;">
-                <label for="onb-km">Quilometragem Atual *</label>
-                <input type="number" id="onb-km" min="1" placeholder="Ex: 87520">
-            </div>
-            <div style="margin-bottom:10px;">
-                <label for="onb-placa">Placa do Veículo</label>
-                <input type="text" id="onb-placa" placeholder="Ex: ABC1D23" maxlength="7" style="text-transform:uppercase;">
-            </div>
-            <div style="margin-bottom:10px;">
-                <label for="onb-vin">Chassi / VIN (Opcional)</label>
-                <input type="text" id="onb-vin" placeholder="Digite se souber — 17 caracteres" maxlength="17" style="text-transform:uppercase;">
-            </div>
-            <div style="margin-bottom:10px;">
-                <label for="onb-tanque">Capacidade do Tanque (Opcional)</label>
-                <input type="number" id="onb-tanque" min="10" max="200" placeholder="Ex: 50 litros">
-            </div>
-            <div style="margin-bottom:10px;">
-                <label for="onb-marca">Marca</label>
-                <input type="text" id="onb-marca" placeholder="Selecione ou digite a marca">
-            </div>
-            <div style="margin-bottom:10px;">
-                <label for="onb-ano">Ano</label>
-                <select id="onb-ano" onchange="onAnoChange('onb')"><option value="">Ano...</option></select>
-            </div>
-            <div style="margin-bottom:15px;">
-                <label for="onb-modelo">Modelo</label>
-                <select id="onb-modelo"><option value="">Modelo...</option></select>
-            </div>
-            <div style="margin-bottom:15px;">
-                <label for="onb-motor">Código do Motor (Opcional)</label>
-                <input type="text" id="onb-motor" placeholder="Ex: EA111 1.6 8V, Fire 1.0 8V">
-            </div>
-            <div style="margin-bottom:15px;">
-                <label for="onb-combustivel">Combustível (Opcional)</label>
-                <select id="onb-combustivel">
-                    <option value="">Selecione...</option>
-                    <option>Gasolina</option>
-                    <option>Etanol</option>
-                    <option>Flex</option>
-                    <option>Diesel</option>
-                    <option>GNV</option>
-                    <option>Híbrido</option>
-                    <option>Elétrico</option>
-                </select>
-            </div>
-
-            <button class="btn-main" onclick="concluirOnboarding()">Salvar e Continuar</button>
-        </div>
     </div>
 
     <!-- MODAL ESTIMATIVA -->
-    <div id="modal-estimativa" class="modal-overlay hidden">
+    <div id="modal-estimativa" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Atualizar quilometragem">
         <div class="modal-content glass-card" style="border-color: var(--warning);">
             <div style="text-align:center; margin-bottom:15px;">
                 <div style="font-size:2rem; margin-bottom:5px;">⚡</div>

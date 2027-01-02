@@ -30,13 +30,23 @@ const TESTES_GUIADOS = {
             { instrucao: 'Ligue o motor e deixe em marcha lenta, sem acelerar: toque em Medir.', sensor: 'pressaoMAP', unidade: 'kPa', segundos: 4, chave: 'lenta' },
             { instrucao: 'Acelere e segure perto de 2.500 rpm (carro parado, freio de mão): toque em Medir.', sensor: 'pressaoMAP', unidade: 'kPa', segundos: 4, chave: 'acelerado' }
         ],
-        veredito: (r) => {
+        veredito: (r, ctx) => {
             const queda = r.desligado - r.lenta;
             const achados = [];
+            const c = ctx || ((typeof contextoVeiculoDiagnostico === 'function') ? contextoVeiculoDiagnostico() : {});
+            if (c.diesel) {
+                // Diesel não tem borboleta/vácuo: MAP na lenta perto do
+                // atmosférico é o normal — o teste de queda não reprova.
+                achados.push(['ok', `Diesel: sem vácuo de admissão, MAP em marcha lenta (${r.lenta.toFixed(0)} kPa) perto do atmosférico é o esperado; teste de queda não se aplica.`]);
+                if (r.acelerado > r.lenta + 5) achados.push(['ok', `MAP subiu ao acelerar (${r.lenta.toFixed(0)} → ${r.acelerado.toFixed(0)} kPa): sensor e boost respondendo.`]);
+                else achados.push(['info', 'MAP pouco subiu acelerando parado: sem carga o boost pode não pressurizar — resultado indeterminado, não reprova. Teste rodando sob carga.']);
+                return achados;
+            }
             if (queda < 15) achados.push(['alerta', `Vácuo quase não se forma (queda de ${queda.toFixed(0)} kPa) — vazamento grande na admissão ou sensor MAP travado.`]);
             else if (queda < 30) achados.push(['alerta', `Vácuo parcial (queda de ${queda.toFixed(0)} kPa) — possível vazamento pequeno, mangueiras ou junta do coletor.`]);
             else achados.push(['ok', `Vácuo de marcha lenta saudável (queda de ${queda.toFixed(0)} kPa).`]);
             if (Math.abs(r.acelerado - r.lenta) < 5) achados.push(['alerta', 'MAP quase não reagiu à aceleração — sensor pode estar lento/travado.']);
+            else if (c.turbo && r.acelerado > r.desligado) achados.push(['ok', `MAP passou do atmosférico ao acelerar (${r.acelerado.toFixed(0)} kPa): boost do turbo, comportamento normal.`]);
             else achados.push(['ok', 'MAP reage à aceleração normalmente.']);
             return achados;
         }
@@ -139,8 +149,8 @@ function _renderVereditoTeste() {
     if (typeof AGXLogger !== 'undefined') AGXLogger.log('TESTE_GUIADO', t.titulo + ': ' + (reprovou ? 'atencao' : 'ok'), _testeAtual.resultados);
     el.innerHTML = `<div style="background:rgba(255,255,255,0.03);border:1px solid ${reprovou ? 'var(--warning)' : 'var(--success)'};border-radius:12px;padding:14px;">
         <div style="font-size:11px;font-weight:900;color:#e2e8f0;text-transform:uppercase;margin-bottom:10px;"><i class="fas ${t.icone}"></i> ${t.titulo} — ${reprovou ? '⚠ atenção' : '✓ aprovado'}</div>
-        ${achados.map(a => `<div style="font-size:11px;color:${a[0] === 'ok' ? '#cbd5e1' : '#fde68a'};padding:3px 0;">${a[0] === 'ok' ? '✓' : '⚠'} ${a[1]}</div>`).join('')}
-        <div style="font-size:9px;color:#64748b;margin-top:8px;">Resultado de triagem com scanner genérico; confirmação de peça exige teste físico/oficina.</div>
+        ${achados.map(a => `<div style="font-size:11px;color:${a[0] === 'ok' ? '#cbd5e1' : a[0] === 'info' ? '#93c5fd' : '#fde68a'};padding:3px 0;">${a[0] === 'ok' ? '✓' : a[0] === 'info' ? 'ℹ' : '⚠'} ${a[1]}</div>`).join('')}
+        <div style="font-size:9px;color:#94a3b8;margin-top:8px;">Resultado de triagem com scanner genérico; confirmação de peça exige teste físico/oficina.</div>
         <button onclick="cancelarTesteGuiado()" style="width:100%;margin-top:12px;background:#334155;color:#e2e8f0;border:none;border-radius:8px;padding:12px;cursor:pointer;font-weight:700;">Voltar aos testes</button>
     </div>`;
     _testeAtual = null;

@@ -147,6 +147,11 @@ const AnomalyDB = {
 // Só registra TRANSIÇÕES (normal→alerta, alerta→critico) e recuperações.
 const estadoAnomalias = {};
 const ANOMALIA_DEBOUNCE_MS = 60000; // não re-registra mesma anomalia em <1min
+const ANOMALIA_PERSISTENCIA_AMOSTRAS = 3; // amostras NOVAS consecutivas p/ confirmar transição
+const ANOMALIA_FRESOR_MS = 15000; // dado mais velho que isso não gera anomalia nova
+function limparEstadoAnomalias() {
+    Object.keys(estadoAnomalias).forEach(k => delete estadoAnomalias[k]);
+}
 
 function avaliarSeveridadeSensor(sensorDef, valor) {
     if (valor === null || valor === undefined || isNaN(valor)) return null;
@@ -189,21 +194,46 @@ function detectarAnomalias() {
         // Contexto: com motor desligado, MAP alto e trims parados sao normais;
         // na partida, a tensao cai legitimamente. Nao virar anomalia.
         const _rpmCtx = (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null;
-        if ((_rpmCtx === null || _rpmCtx <= 0) && ['pressaoMAP','fuelTrimSTFT','fuelTrimLTFT','pontoIgnicao','nivelO2'].includes(def.id)) continue;
+        if ((_rpmCtx === null || _rpmCtx <= 0) && ['pressaoMAP','fuelTrimSTFT','fuelTrimLTFT','pontoIgnicao','nivelO2','pressaoCombustivel'].includes(def.id)) continue;
         if (def.id === 'tensaoBateria' && _rpmCtx !== null && _rpmCtx > 0 && _rpmCtx < 500) continue;
+        // Pressão de combustível desligado/partida: residual, não anomalia.
+        if (def.id === 'pressaoCombustivel' && (_rpmCtx === null || _rpmCtx <= 400)) continue;
         // MAP alto sob carga/acelerando e normal; so preocupa em marcha lenta.
         const _velCtx = (typeof getSensorValue === 'function') ? getSensorValue('velocidade') : null;
         if (def.id === 'pressaoMAP' && ((_velCtx || 0) > 5 || (_rpmCtx || 0) > 1500)) continue;
+        // Diesel (sem vácuo) e boost de turbo: MAP alto é o normal.
+        const _cargaCtx = (typeof getSensorValue === 'function') ? getSensorValue('cargaMotor') : null;
+        if (def.id === 'pressaoMAP' && typeof mapAltoExplicavel === 'function' &&
+            mapAltoExplicavel((typeof getSensorValue === 'function') ? getSensorValue('pressaoMAP') : null, _cargaCtx)) continue;
         // Ar de admissao quente parado no transito e normal.
         if (def.id === 'tempArAdmissao' && (_velCtx || 0) <= 5) continue;
         const valor = (typeof getSensorValue === 'function') ? getSensorValue(def.id) : leiturasOBD[def.id];
         if (valor === null || valor === undefined || Number.isNaN(valor)) continue;
+        // Frescor: leitura velha (sensor parou de responder) não gera
+        // anomalia nova nem confirma transição.
+        const vistoEm = (typeof sensorLastSeen !== 'undefined') ? sensorLastSeen[def.id] : null;
+        if (!vistoEm || Date.now() - vistoEm > ANOMALIA_FRESOR_MS) continue;
         const sev = avaliarSeveridadeSensor(def, valor);
         if (!sev) continue;
 
         const anterior = estadoAnomalias[def.id] || { sev: 'normal', t: 0 };
 
-        if (sev === anterior.sev) continue; // sem transição
+        if (sev === anterior.sev) {
+            if (anterior.pendenteSev) estadoAnomalias[def.id] = { sev: anterior.sev, t: anterior.t };
+            continue; // sem transição
+        }
+
+        // Persistência: 1 sample fora da faixa não dispara. Exige
+        // amostras NOVAS consecutivas (sensorLastSeen muda) na mesma
+        // severidade — detectarAnomalias roda a cada resposta do ELM,
+        // então contar chamadas contaria a mesma leitura várias vezes.
+        const pendenteCount = (anterior.pendenteSev === sev && anterior.ultimaAmostra !== vistoEm)
+            ? (anterior.pendenteCount || 0) + 1
+            : (anterior.pendenteSev === sev ? (anterior.pendenteCount || 0) : 1);
+        if (pendenteCount < ANOMALIA_PERSISTENCIA_AMOSTRAS) {
+            estadoAnomalias[def.id] = { sev: anterior.sev, t: anterior.t, pendenteSev: sev, pendenteCount, ultimaAmostra: vistoEm };
+            continue;
+        }
 
         const agora = Date.now();
 
@@ -292,7 +322,7 @@ async function renderizarHistoricoAnomalias(force) {
                     <i class="fas ${icone}" style="color:${cor}; width:14px;"></i>
                     <div style="flex:1;">
                         <div style="font-size:11px; font-weight:700; color:#fff;">${escapeHtml(a.label)}: ${escapeHtml(a.valor)}${a.unit ? ' ' + escapeHtml(a.unit) : ''}</div>
-                        <div style="font-size:9px; color:#666;">${hora} · ${(a.velocidade === null || a.velocidade === undefined) ? 'N/D' : Math.round(a.velocidade) + ' km/h'} · ${(a.rpm === null || a.rpm === undefined) ? 'N/D' : Math.round(a.rpm) + ' RPM'}</div>
+                        <div style="font-size:9px; color:#94a3b8;">${hora} · ${(a.velocidade === null || a.velocidade === undefined) ? 'N/D' : Math.round(a.velocidade) + ' km/h'} · ${(a.rpm === null || a.rpm === undefined) ? 'N/D' : Math.round(a.rpm) + ' RPM'}</div>
                     </div>
                     <span style="font-size:8px; font-weight:800; color:${cor}; text-transform:uppercase;">${a.tipo === 'recuperacao' ? 'OK' : escapeHtml(a.severidade)}</span>
                 </div>`;

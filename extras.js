@@ -9,8 +9,21 @@ function _lerExtras(nome, padrao) {
     try { const r = localStorage.getItem(_chaveExtras(nome)); return r ? JSON.parse(r) : padrao; } catch (e) { return padrao; }
 }
 function _gravarExtras(nome, valor) {
-    try { localStorage.setItem(_chaveExtras(nome), JSON.stringify(valor)); } catch (e) {}
+    try {
+        localStorage.setItem(_chaveExtras(nome), JSON.stringify(valor));
+    } catch (e) {
+        // Quota cheia: avisa e sinaliza falha, sem fingir que salvou.
+        if (typeof showToast === 'function') showToast('Armazenamento cheio: não foi possível salvar. Exporte um backup e libere espaço.', 'error', 8000);
+        return false;
+    }
     if (typeof marcarDadosAlterados === 'function') marcarDadosAlterados();
+    return true;
+}
+// Data/mês no horário LOCAL (toISOString é UTC e vira o dia/mês à noite).
+function _dataLocalISO(d) {
+    d = d || new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 // --- Relatório para o mecânico (texto compartilhável) ---
 function gerarRelatorioMecanico() {
@@ -46,7 +59,7 @@ function adicionarDocumento() {
     if (!data) { showToast('Informe a data de vencimento.', 'error'); return; }
     const docs = _lerExtras('documentos', []);
     docs.push({ id: Date.now().toString(36), tipo, vencimento: data });
-    _gravarExtras('documentos', docs);
+    if (!_gravarExtras('documentos', docs)) return;
     renderizarDocumentos();
     showToast(tipo + ' adicionado.', 'success');
 }
@@ -242,8 +255,7 @@ const FAIXAS_PLACA_UF = [
     ['SAA','SAJ','AL'],
     ['SAK','SAM','AP'],
     ['SAN','SAU','CE'],
-    ['SAV','SAV','SP'],
-    ['SAV','SAV','CE'],
+    // SAV é faixa dividida por número (ver ufDaPlaca), não entra aqui.
     ['SAW','SBV','CE'],
     ['SBW','SDO','GO'],
     ['SDP','SFO','PR'],
@@ -301,14 +313,45 @@ const FAIXAS_PLACA_UF = [
     ['UKO','UKQ','AP']
 ];
 function ufDaPlaca(placa) {
-    const prefixo = String(placa || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
-    if (prefixo.length < 3) return null;
+    const limpa = String(placa || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const prefixo = limpa.slice(0, 3);
+    if (!/^[A-Z]{3}$/.test(prefixo)) return null;
+    if (prefixo === 'SAV') {
+        // Faixa dividida: SAV·0001 a SAV·1000 foi disponibilizada em SP
+        // (parcial); depois a série foi atribuída ao CE. Sem o número da
+        // placa não dá para saber a UF — retorna null em vez de chutar.
+        let numero = null;
+        let m = limpa.match(/^SAV(\d{4})$/);
+        if (m) numero = parseInt(m[1], 10);
+        else if ((m = limpa.match(/^SAV(\d)([A-J])(\d{2})$/))) {
+            // Mercosul: a 4ª letra volta ao 2º dígito original (A=0..J=9).
+            numero = parseInt(m[1] + (m[2].charCodeAt(0) - 65) + m[3], 10);
+        }
+        if (numero === null) return null;
+        return numero <= 1000 ? 'SP' : 'CE';
+    }
     const faixa = FAIXAS_PLACA_UF.find(([ini, fim]) => prefixo >= ini && prefixo <= fim);
     return faixa ? faixa[2] : null;
 }
+// As 27 UFs. A UF de licenciamento (onde o carro paga IPVA/licenciamento)
+// pode ser diferente da UF da faixa da placa — ex.: placa da PB, carro
+// licenciado no RJ. Por isso ela é campo próprio do perfil do veículo;
+// sem campo salvo, o padrão inicial é a UF da faixa da placa.
+const UFS_BRASIL = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+function normalizarUfLicenciamento(valor) {
+    const uf = String(valor || '').trim().toUpperCase();
+    return UFS_BRASIL.includes(uf) ? uf : null;
+}
+function ufLicenciamentoDoVeiculo(v) {
+    if (!v) return null;
+    // Valor salvo inválido não vira chute: volta ao padrão da placa.
+    return normalizarUfLicenciamento(v.ufLicenciamento) || ufDaPlaca(v.placa);
+}
 // Calendarios IPVA/licenciamento por UF e final de placa (1..9,0),
 // conferidos em fontes oficiais (Sefaz/Detran) em jan/2027, exercicios
-// 2026/2027 conforme o estado. Datas variam por ano: confirmar no Detran.
+// 2026/2027 conforme o estado. O exercicio/fonte de cada UF nao esta
+// registrado individualmente nesta tabela. Datas variam por ano:
+// confirmar no Detran.
 const CALENDARIOS_ANO = 2027; // ano-base da tabela abaixo
 const CALENDARIOS_UF = {
     SP: { ipva: [[1,12],[1,13],[1,14],[1,15],[1,16],[1,19],[1,20],[1,21],[1,22],[1,23]], lic: [[7,31],[7,31],[8,31],[8,31],[9,30],[9,30],[10,31],[10,31],[11,30],[12,31]] },
@@ -344,29 +387,42 @@ function adicionarPrazosPelaPlaca() {
     const placa = (v && v.placa || '').replace(/[^A-Za-z0-9]/g, '');
     const final = placa.slice(-1);
     if (!/\d/.test(final)) { showToast('Cadastre a placa do veículo primeiro.', 'warning'); return; }
-    const uf = ufDaPlaca(placa) || 'SP';
+    // UF de licenciamento do perfil manda; a da faixa da placa é só o
+    // padrão inicial quando o campo nunca foi salvo.
+    const uf = ufLicenciamentoDoVeiculo(v);
+    if (!uf) { showToast('Não reconheci a UF de licenciamento (nem pela placa), então não vou chutar um calendário. Escolha a UF de licenciamento no perfil do veículo ou adicione IPVA e licenciamento manualmente abaixo.', 'warning', 8000); return; }
     const cal = CALENDARIOS_UF[uf];
     if (!cal) { showToast(`Calendário de ${uf} não confirmado. Adicione os prazos manualmente.`, 'warning', 8000); return; }
     const idx = final === '0' ? 9 : Number(final) - 1;
-    const hoje = new Date();
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0); // compara só a data, sem hora
     const proxima = ([mes, dia]) => {
         let d = new Date(hoje.getFullYear(), mes - 1, dia);
         if (d < hoje) d = new Date(hoje.getFullYear() + 1, mes - 1, dia);
-        return d.toISOString().slice(0, 10);
+        return _dataLocalISO(d);
     };
     const docs = _lerExtras('documentos', []);
     const porTipo = tipo => docs.findIndex(d => d.tipo === tipo);
-    [{ id: 'ipva-auto', tipo: 'IPVA', vencimento: proxima(cal.ipva[idx]) },
-     { id: 'lic-auto', tipo: 'Licenciamento', vencimento: proxima(cal.lic[idx]) }].forEach(novo => {
+    const novos = [{ id: 'ipva-auto', tipo: 'IPVA', vencimento: proxima(cal.ipva[idx]) },
+     { id: 'lic-auto', tipo: 'Licenciamento', vencimento: proxima(cal.lic[idx]) }];
+    // Valor lançado à mão (id diferente do automático) não é sobrescrito
+    // sem o usuário confirmar.
+    const manuais = novos.filter(novo => {
+        const i = porTipo(novo.tipo);
+        return i >= 0 && docs[i].id !== novo.id && docs[i].vencimento !== novo.vencimento;
+    });
+    if (manuais.length && !confirm('Você já tem prazo lançado à mão para: ' +
+        manuais.map(n => `${n.tipo} (${docs[porTipo(n.tipo)].vencimento.split('-').reverse().join('/')})`).join(', ') +
+        `.\n\nSubstituir pelo calendário do ${uf} (UF de licenciamento)?`)) return;
+    novos.forEach(novo => {
         const i = porTipo(novo.tipo);
         if (i >= 0) docs[i] = novo; else docs.push(novo);
     });
-    _gravarExtras('documentos', docs);
+    if (!_gravarExtras('documentos', docs)) return;
     renderizarDocumentos();
     const defasado = new Date().getFullYear() > CALENDARIOS_ANO;
     showToast(defasado
-        ? `Prazos de ${uf} adicionados, mas a tabela do app é de ${CALENDARIOS_ANO} e pode estar defasada. Confira no Detran-${uf} e peça atualização do app.`
-        : `Prazos de ${uf} adicionados pelo final da placa. Confira no Detran-${uf}, o calendário muda todo ano.`,
+        ? `Prazos do ${uf} adicionados, mas a tabela do app é de ${CALENDARIOS_ANO} e pode estar defasada. Confira no Detran-${uf} e peça atualização do app.`
+        : `Prazos do ${uf} adicionados (UF de licenciamento, pelo final da placa). Confira no Detran-${uf}, o calendário muda todo ano.`,
         defasado ? 'warning' : 'success', 8000);
 }
 function renderizarDocumentos() {
@@ -381,15 +437,15 @@ function renderizarDocumentos() {
         const rotulo = dias < 0 ? `vencido há ${-dias} dia(s)` : dias === 0 ? 'vence hoje' : `vence em ${dias} dia(s)`;
         return `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
             <span style="font-size:12px;color:#e2e8f0;">${d.tipo}<br><span style="font-size:10px;color:${cor};font-weight:700;">${venc.toLocaleDateString('pt-BR')} · ${rotulo}</span></span>
-            <button onclick="excluirDocumento('${d.id}')" style="background:none;border:none;color:#94a3b8;cursor:pointer;" title="Excluir"><i class="fas fa-trash-alt"></i></button></div>`;
+            <button class="icon-btn" onclick="excluirDocumento('${d.id}')" style="background:none;border:none;color:#94a3b8;cursor:pointer;" title="Excluir" aria-label="Excluir documento"><i class="fas fa-trash-alt"></i></button></div>`;
     }).join('');
     el.innerHTML = `<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;"><i class="fas fa-file-alt"></i> Documentos e prazos</div>
         ${linhas || '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px;">Nenhum prazo cadastrado. Adicione IPVA, licenciamento, seguro…</div>'}
-        <button onclick="adicionarPrazosPelaPlaca()" style="width:100%;margin-top:8px;background:rgba(0,242,255,0.08);border:1px solid rgba(0,242,255,0.3);color:var(--accent);border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">Preencher IPVA e licenciamento pelo final da placa</button>
+        <button onclick="adicionarPrazosPelaPlaca()" style="width:100%;margin-top:8px;background:rgba(0,242,255,0.08);border:1px solid rgba(0,242,255,0.3);color:var(--accent);border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">Preencher IPVA e licenciamento (UF de licenciamento + final da placa)</button>
         <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:10px;">
             <select id="doc-tipo" style="padding:8px;border-radius:8px;">${TIPOS_DOCUMENTO.map(t => `<option>${t}</option>`).join('')}</select>
             <input type="date" id="doc-data" style="padding:8px;border-radius:8px;">
-            <button onclick="adicionarDocumento()" style="background:var(--accent);color:#06202b;border:none;border-radius:8px;padding:8px 14px;font-weight:800;cursor:pointer;">+</button>
+            <button class="icon-btn" onclick="adicionarDocumento()" style="background:var(--accent);color:#06202b;border:none;border-radius:8px;padding:8px 14px;font-weight:800;cursor:pointer;" aria-label="Adicionar documento">+</button>
         </div>`;
 }
 // --- Custo total ---
@@ -402,7 +458,7 @@ function renderizarCustoTotal() {
     try { abastecimentos = JSON.parse(localStorage.getItem(chaveV('abastecimentos')) || '[]'); } catch (e) {}
     try { manutencoes = JSON.parse(localStorage.getItem(chaveV('maint_records')) || '[]'); } catch (e) {}
     const soma = (arr, campos) => arr.reduce((s, x) => s + (parseFloat(campos.map(c => x[c]).find(c => c !== undefined)) || 0), 0);
-    const totalComb = soma(abastecimentos, ['valorTotal', 'valor', 'custo']);
+    const totalComb = soma(abastecimentos, ['custoTotal', 'valorTotal', 'valor', 'custo']);
     const totalManut = manutencoes.reduce((s,x)=>s+(parseFloat(x.custoPeca)||0)+(parseFloat(x.custoMao)||0)+(parseFloat(x.custo)||0),0);
     const total = totalComb + totalManut;
     const km = parseInt(v.km) || 0;
@@ -421,7 +477,7 @@ function registrarSnapshotSaude() {
     const rpm = (typeof getSensorValue === 'function') ? getSensorValue('rpm') : null;
     if (volt === null || volt === undefined || !rpm || rpm < 500) return;
     const snaps = _lerExtras('saude_mensal', []);
-    const mes = new Date().toISOString().slice(0, 7);
+    const mes = _dataLocalISO().slice(0, 7);
     if (snaps.some(s => s.mes === mes)) return;
     snaps.push({ mes, tensaoCarga: Number(volt.toFixed(2)) });
     _gravarExtras('saude_mensal', snaps.slice(-24));
@@ -480,11 +536,11 @@ function abrirInspecaoCompra() {
     }
     if (!itens.length) itens.push({ ok: null, txt: 'Sem leituras ainda: conecte o scanner neste carro e rode o scanner completo antes de inspecionar.' });
     const modal = document.createElement('div');
-    modal.className = 'modal-overlay'; modal.id = 'modal-inspecao';
+    modal.className = 'modal-overlay'; modal.id = 'modal-inspecao'; modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true'); modal.setAttribute('aria-label','Inspeção para compra');
     modal.innerHTML = `<div class="modal-content glass-card" style="max-width:440px; max-height:88vh; overflow-y:auto;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
             <strong style="font-size:15px;">Inspeção para compra</strong>
-            <button onclick="document.getElementById('modal-inspecao').remove()" style="background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer;">✕</button>
+            <button class="icon-btn" onclick="document.getElementById('modal-inspecao').remove()" style="background:none;border:none;color:#94a3b8;font-size:18px;cursor:pointer;" aria-label="Fechar inspeção">✕</button>
         </div>
         <p style="font-size:11px; color:#94a3b8;">Triagem com scanner genérico (motor/emissões). Não lê ABS, airbag nem câmbio — para fechar negócio, vistoria de oficina continua valendo.</p>
         <div style="font-size:11px; font-weight:800; color:var(--accent); text-transform:uppercase; margin:12px 0 6px;">O que o scanner diz</div>
@@ -515,11 +571,12 @@ function abrirCompatibilidade() {
     const m = document.createElement('div');
     m.id = 'modal-compat';
     m.className = 'modal-overlay';
+    m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true'); m.setAttribute('aria-label','Funciona no meu carro?');
     m.innerHTML = `
     <div class="modal-content glass-card" style="max-width:520px;max-height:88vh;overflow-y:auto;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
             <h4 style="margin:0;color:var(--accent);">🚗 Funciona no meu carro?</h4>
-            <button onclick="document.getElementById('modal-compat').remove()" style="background:none;border:none;color:#94a3b8;font-size:20px;cursor:pointer;">×</button>
+            <button class="icon-btn" onclick="document.getElementById('modal-compat').remove()" style="background:none;border:none;color:#94a3b8;font-size:20px;cursor:pointer;" aria-label="Fechar">×</button>
         </div>
         <div style="font-size:13px;line-height:1.6;color:#cbd5e1;margin-top:12px;">
             <p><strong style="color:#4ade80;">✅ Funciona:</strong> carro a gasolina ou flex vendido no Brasil de <strong>2010 para cá</strong>. Por lei, todos falam a mesma língua do scanner (OBD2). É só plugar o ELM327 na tomada de diagnóstico (geralmente embaixo do painel, perto da direção) e conectar pelo Bluetooth.</p>
@@ -535,7 +592,6 @@ function abrirCompatibilidade() {
         </div>
     </div>`;
     document.body.appendChild(m);
-    m.addEventListener('click', e => { if (e.target === m) m.remove(); });
 }
 
 function fecharBannerScanner() {
@@ -543,31 +599,51 @@ function fecharBannerScanner() {
     const b = document.getElementById('banner-scanner');
     if (b) b.remove();
 }
+// O banner não compete com a primeira vez: ele nasce oculto no HTML e só
+// aparece depois que ela se resolve (vista) ou já há veículo cadastrado,
+// e some para sempre se a pessoa disser que já tem scanner.
+function atualizarBannerScanner() {
+    const b = document.getElementById('banner-scanner');
+    if (!b) return;
+    if (localStorage.getItem('banner_scanner_oculto')) { b.remove(); return; }
+    const primeiraVezResolvida = !!localStorage.getItem('geox_onboarding_visto')
+        || (typeof getVeiculos === 'function' && getVeiculos().length > 0);
+    b.classList.toggle('hidden', !primeiraVezResolvida);
+}
 function irParaScannerPecas() {
     if (typeof nav === 'function') nav('shop');
 }
-document.addEventListener('DOMContentLoaded', () => {
-    if (localStorage.getItem('banner_scanner_oculto')) {
-        const b = document.getElementById('banner-scanner');
-        if (b) b.remove();
-    }
-});
+document.addEventListener('DOMContentLoaded', atualizarBannerScanner);
 
 // ===== Importar histórico de outro app/planilha/papel (CSV ou texto colado) =====
 let _importPendentes = [];
 function _normCab(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
 function _parseDataImp(s){
     s=String(s||'').trim(); if(!s) return null;
-    let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
-    m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
-    if(m){let a=m[3].length===2?'20'+m[3]:m[3];return `${a}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
-    return null;
+    let ano,mes,dia,m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if(m){ano=+m[1];mes=+m[2];dia=+m[3];}
+    else if((m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/))){
+        dia=+m[1];mes=+m[2];ano=m[3].length===2?2000+ +m[3]:+m[3];
+    } else return null;
+    // Data real: rejeita 31/02, mês 13 etc. (Date "rola" p/ o mês seguinte).
+    const d=new Date(Date.UTC(ano,mes-1,dia));
+    if(ano<1900||ano>2100||d.getUTCFullYear()!==ano||d.getUTCMonth()!==mes-1||d.getUTCDate()!==dia) return null;
+    return `${ano}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
 }
 function _parseNumImp(s){
     if(s==null) return 0;
     s=String(s).replace(/[R$\s]/g,'');
-    if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.');
-    else s=s.replace(/,/g,'');
+    // Milhar com ponto: 155.000=155000, 1.500=1500 (e 1.500,00=1500).
+    if(/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s=s.replace(/\./g,'').replace(',','.');
+    else if(s.includes(',')&&s.includes('.')){
+        // Os dois separadores: o último é o decimal (1.500,00 ou 1,500.00).
+        if(s.lastIndexOf(',')>s.lastIndexOf('.')) s=s.replace(/\./g,'').replace(',','.');
+        else s=s.replace(/,/g,'');
+    }
+    else if(s.includes(',')){
+        // 280,00=280; 1,500 (milhar inglês, grupos de 3) =1500.
+        s=/^-?\d{1,3}(,\d{3})+$/.test(s)?s.replace(/,/g,''):s.replace(',','.');
+    }
     const n=parseFloat(s); return isNaN(n)?0:n;
 }
 function _dividirLinhaCSV(linha,sep){
@@ -579,24 +655,41 @@ function _dividirLinhaCSV(linha,sep){
     out.push(cur.trim());return out;
 }
 function analisarImportacao(texto){
-    const linhas=String(texto||'').split(/\r?\n/).filter(l=>l.trim());
+    const linhasBrutas=String(texto||'').split(/\r?\n/);
+    const linhas=linhasBrutas.filter(l=>l.trim());
     if(linhas.length<2) return {erro:'Arquivo vazio ou sem linhas de dados.'};
-    const sep=(linhas.join('').split(';').length>=linhas.join('').split(',').length)?';':',';
+    // Delimitador: tab (TSV, ex. colar do Excel/Sheets) vence se aparecer
+    // de forma consistente; senão ; ou , pelo total de ocorrências.
+    const conta=(ch)=>linhas.join('').split(ch).length-1;
+    const tabs=conta('\t');
+    const sep=(tabs>0&&tabs>=conta(';'))?'\t':(conta(';')>=conta(',')?';':',');
     const regs=[]; let mapa=null;
-    for(const linha of linhas){
+    for(const linha of linhasBrutas){
+        if(!linha.trim()){ mapa=null; continue; } // linha em branco = fim de seção
         if(/^\s*#/.test(linha)){ mapa=null; continue; } // secao Fuelio
         const c=_dividirLinhaCSV(linha,sep);
         const cab=c.map(_normCab);
-        const achar=(nomes)=>cab.findIndex(x=>nomes.some(n=>x===n||x.includes(n)));
+        // Prioridade é da lista de nomes (total antes de preço/litro),
+        // não da ordem das colunas: 1ª passagem exata, 2ª por conter.
+        const achar=(nomes)=>{
+            for(const n of nomes){const i=cab.findIndex(x=>x===n); if(i>=0) return i;}
+            for(const n of nomes){const i=cab.findIndex(x=>x.includes(n)); if(i>=0) return i;}
+            return -1;
+        };
         const iData=achar(['data','date','dia']);
-        const iItem=achar(['servico','descricao','item','manutencao','peca','service','description','titulo','nome','tipo','categoria','category','name']);
+        const iItem=achar(['servico','descricao','title','titulo','item','manutencao','peca','service','description','nome','name','tipo','categoria','category']);
         if(iData>=0&&iItem>=0){ // linha de cabecalho (pode haver varias secoes)
             mapa={iData,iItem,
-                iKm:achar(['odometro','quilometragem','odometer','odo','km','mileage','hodometro']),
-                iValor:achar(['totalcost','valor','custo','preco','total','amount','cost','price']),
+                iKm:achar(['odometro','quilometragem','odometer','hodometro','mileage','odo','km']),
+                iValor:achar(['totalcost','custototal','valortotal','total','valor','custo','amount','cost','preco','price']),
                 iNotas:achar(['nota','observacao','obs','notes','comentario'])};
             continue;
         }
+        // Seção nova sem cabeçalho reconhecível (título solto ou cabeçalho
+        // parcial de outra seção, ex. abastecimentos): não reusar o mapa
+        // da seção anterior, senão as colunas são lidas trocadas.
+        const palavrasCab=['data','date','odometro','odometer','km','valor','total','custo','cost','price','preco','title','titulo','descricao','description','litros','liters','fuel','combustivel'];
+        if(c.length===1||cab.some(x=>palavrasCab.includes(x))){ mapa=null; continue; }
         if(!mapa) continue;
         const data=_parseDataImp(c[mapa.iData]); const item=(c[mapa.iItem]||'').trim();
         if(!data||!item) continue;
@@ -610,12 +703,12 @@ function analisarImportacao(texto){
 }
 function abrirImportarHistorico(){
     document.getElementById('modal-importar-historico')?.remove();
-    const m=document.createElement('div');m.id='modal-importar-historico';
+    const m=document.createElement('div');m.id='modal-importar-historico';m.className='modal-overlay';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label','Trazer histórico de outro app ou planilha');
     m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:15000;display:flex;align-items:center;justify-content:center;padding:16px;';
     m.innerHTML=`<div style="background:#0f172a;border:1px solid rgba(255,255,255,.12);border-radius:14px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:18px;">
       <div style="font-weight:800;font-size:15px;margin-bottom:6px;">Trazer histórico de outro app ou planilha</div>
       <p style="font-size:12px;color:#94a3b8;">Exporte o CSV do outro app (Drivvo, Fuelio etc.) ou salve sua planilha como CSV e selecione aqui. Também pode colar o texto. Nada é salvo sem você conferir.</p>
-      <input type="file" id="imp-arquivo" accept=".csv,.txt,text/csv" style="width:100%;margin:10px 0;font-size:12px;">
+      <input type="file" id="imp-arquivo" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" style="width:100%;margin:10px 0;font-size:12px;">
       <textarea id="imp-texto" rows="5" placeholder="...ou cole aqui: Data;KM;Serviço;Valor" style="width:100%;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.15);border-radius:8px;color:#fff;padding:8px;font-size:12px;"></textarea>
       <div style="display:flex;gap:8px;margin-top:10px;">
         <button onclick="baixarModeloImportacao()" style="flex:1;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:8px;padding:9px;font-size:12px;cursor:pointer;">Baixar modelo</button>
@@ -625,7 +718,6 @@ function abrirImportarHistorico(){
       <div id="imp-previa" style="margin-top:12px;font-size:12px;"></div>
     </div>`;
     document.body.appendChild(m);
-    m.addEventListener('click',e=>{if(e.target===m)m.remove();});
 }
 function baixarModeloImportacao(){
     const csv='Data;KM;Serviço;Valor;Notas\n15/01/2026;150000;Óleo do Motor com Filtro;280,00;oficina do bairro\n20/03/2026;155000;Pastilha de Freio Dianteira;350,00;\n';
@@ -647,13 +739,14 @@ async function previsualizarImportacao(){
 }
 function confirmarImportacao(){
     if(typeof carregarRegistrosManutencao==='function') carregarRegistrosManutencao();
-    const existentes=new Set((typeof registrosManutencao!=='undefined'?registrosManutencao:[]).map(r=>`${r.data}|${r.km}|${String(r.item).toLowerCase()}`));
+    const chaveDup=r=>`${r.data}|${r.km}|${String(r.item).toLowerCase()}|${(Number(r.custoPeca)||0).toFixed(2)}|${(Number(r.custoMao)||0).toFixed(2)}`;
+    const existentes=new Set((typeof registrosManutencao!=='undefined'?registrosManutencao:[]).map(chaveDup));
     let novos=0;
     _importPendentes.forEach(r=>{
-        const k=`${r.data}|${r.km}|${r.item.toLowerCase()}`;
+        const k=chaveDup(r);
         if(!existentes.has(k)){registrosManutencao.push(r);existentes.add(k);novos++;}
     });
-    if(typeof salvarRegistrosManutencao==='function') salvarRegistrosManutencao();
+    if(typeof salvarRegistrosManutencao==='function'&&salvarRegistrosManutencao()===false) return; // quota: mantém a prévia p/ tentar de novo
     if(typeof renderizarHistoricoManutencao==='function') renderizarHistoricoManutencao();
     document.getElementById('modal-importar-historico')?.remove();
     showToast(`${novos} registro(s) importado(s)${novos<_importPendentes.length?` (${_importPendentes.length-novos} duplicado(s) ignorado(s))`:''}.`,'success',6000);
@@ -661,11 +754,15 @@ function confirmarImportacao(){
 }
 
 // ===== Despesas e receitas (pedágio, estacionamento, ganhos Uber/99 etc.) =====
-const CATEGORIAS_LANCAMENTO = ['Uber','99','Outro ganho','Pedágio','Estacionamento','Lavagem','Multa','Seguro','IPVA/Licenciamento','Outro gasto'];
+const CATEGORIAS_RECEITA = ['Uber','99','Outro ganho'];
+const CATEGORIAS_DESPESA = ['Pedágio','Estacionamento','Lavagem','Multa','Seguro','IPVA/Licenciamento','Outro gasto'];
+const CATEGORIAS_LANCAMENTO = CATEGORIAS_RECEITA.concat(CATEGORIAS_DESPESA);
+let _lancMostrarTodos = false;
+function alternarHistoricoLancamentos(){ _lancMostrarTodos=!_lancMostrarTodos; renderizarLancamentos(); }
 function renderizarLancamentos(){
     const el=document.getElementById('perfil-lancamentos'); if(!el) return;
     const lanc=_lerExtras('lancamentos',[]).slice().sort((a,b)=>b.data.localeCompare(a.data));
-    const mes=new Date().toISOString().slice(0,7);
+    const mes=_dataLocalISO().slice(0,7);
     const doMes=lanc.filter(l=>l.data.startsWith(mes));
     const rec=doMes.filter(l=>l.tipo==='receita').reduce((s,l)=>s+l.valor,0);
     const des=doMes.filter(l=>l.tipo==='despesa').reduce((s,l)=>s+l.valor,0);
@@ -678,10 +775,11 @@ function renderizarLancamentos(){
         <div><div style="font-size:1rem;font-weight:800;color:${rec-des>=0?'#4ade80':'#f87171'};">${fmtR(rec-des)}</div><div style="font-size:11px;color:#94a3b8;">saldo do mês</div></div>
       </div>
       <div style="font-size:10px;color:#94a3b8;margin-top:6px;">Combustível e manutenção ficam nos registros próprios; aqui entram pedágio, estacionamento, multa, seguro e os ganhos (Uber, 99...).</div>
-      ${lanc.slice(0,8).map(l=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
+      ${(_lancMostrarTodos?lanc:lanc.slice(0,8)).map(l=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
         <span style="color:#e2e8f0;">${l.data.split('-').reverse().join('/')} · ${esc(l.categoria)}${l.notas?' · '+esc(l.notas):''}</span>
         <span style="color:${l.tipo==='receita'?'#4ade80':'#f87171'};font-weight:700;">${l.tipo==='receita'?'+':'-'} ${fmtR(l.valor)}
-        <button onclick="excluirLancamento('${l.id}')" style="background:none;border:none;color:#94a3b8;cursor:pointer;margin-left:6px;"><i class="fas fa-trash-alt"></i></button></span></div>`).join('')}
+        <button class="icon-btn" onclick="excluirLancamento('${l.id}')" style="background:none;border:none;color:#94a3b8;cursor:pointer;margin-left:6px;" aria-label="Excluir lançamento"><i class="fas fa-trash-alt"></i></button></span></div>`).join('')}
+      ${lanc.length>8?`<button onclick="alternarHistoricoLancamentos()" style="width:100%;margin-top:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);color:#cbd5e1;border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">${_lancMostrarTodos?'Ver menos':`Ver histórico completo (${lanc.length} lançamentos)`}</button>`:''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
         <button onclick="abrirLancamento('receita')" style="background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.4);color:#4ade80;border-radius:8px;padding:9px;font-weight:800;cursor:pointer;">+ Ganho</button>
         <button onclick="abrirLancamento('despesa')" style="background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.4);color:#f87171;border-radius:8px;padding:9px;font-weight:800;cursor:pointer;">+ Despesa</button>
@@ -689,13 +787,13 @@ function renderizarLancamentos(){
 }
 function abrirLancamento(tipo){
     document.getElementById('modal-lancamento')?.remove();
-    const m=document.createElement('div');m.id='modal-lancamento';
+    const m=document.createElement('div');m.id='modal-lancamento';m.className='modal-overlay';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label',tipo==='receita'?'Novo ganho':'Nova despesa');
     m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:15000;display:flex;align-items:center;justify-content:center;padding:16px;';
-    const hoje=new Date().toISOString().slice(0,10);
+    const hoje=_dataLocalISO();
     m.innerHTML=`<div style="background:#0f172a;border:1px solid rgba(255,255,255,.12);border-radius:14px;max-width:420px;width:100%;padding:18px;">
       <div style="font-weight:800;font-size:15px;margin-bottom:12px;">${tipo==='receita'?'Novo ganho':'Nova despesa'}</div>
       <label style="font-size:11px;color:#94a3b8;">Categoria</label>
-      <select id="lanc-cat" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">${CATEGORIAS_LANCAMENTO.map(c=>`<option>${c}</option>`).join('')}</select>
+      <select id="lanc-cat" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">${(tipo==='receita'?CATEGORIAS_RECEITA:CATEGORIAS_DESPESA).map(c=>`<option>${c}</option>`).join('')}</select>
       <label style="font-size:11px;color:#94a3b8;">Valor (R$)</label>
       <input id="lanc-valor" inputmode="decimal" placeholder="0,00" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">
       <label style="font-size:11px;color:#94a3b8;">Data</label>
@@ -707,7 +805,6 @@ function abrirLancamento(tipo){
         <button onclick="document.getElementById('modal-lancamento').remove()" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:8px;padding:11px 16px;cursor:pointer;">Cancelar</button>
       </div></div>`;
     document.body.appendChild(m);
-    m.addEventListener('click',e=>{if(e.target===m)m.remove();});
 }
 function salvarLancamento(tipo){
     const valor=_parseNumImp(document.getElementById('lanc-valor').value);
@@ -715,7 +812,7 @@ function salvarLancamento(tipo){
     if(!(valor>0)||!data){showToast('Informe valor e data.','warning');return;}
     const lanc=_lerExtras('lancamentos',[]);
     lanc.push({id:'l'+Date.now(),tipo,categoria:document.getElementById('lanc-cat').value,valor,data,notas:document.getElementById('lanc-notas').value.trim()});
-    _gravarExtras('lancamentos',lanc);
+    if(!_gravarExtras('lancamentos',lanc)) return;
     document.getElementById('modal-lancamento')?.remove();
     renderizarLancamentos();
     showToast(tipo==='receita'?'Ganho registrado.':'Despesa registrada.','success');

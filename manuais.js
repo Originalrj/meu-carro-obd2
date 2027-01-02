@@ -51,7 +51,7 @@ function blocoManualHtml(veiculo) {
         html += `<div style="font-size:11px; color:#cbd5e1; margin-top:6px; line-height:1.5;">
             Óleo do motor: <strong>${esp.oleoMotor}</strong><br>
             Troca de óleo: <strong>${esp.trocaOleo}</strong><br>
-            <span style="color:#64748b; font-size:9px;">${esp.fonte}</span></div>`;
+            <span style="color:#94a3b8; font-size:9px;">${esp.fonte}</span></div>`;
     }
     if (link) {
         html += `<a href="${link}" target="_blank" rel="noopener noreferrer" style="display:inline-block; margin-top:8px; font-size:11px; font-weight:700; color:var(--accent);">Abrir manual oficial da montadora <i class="fas fa-external-link-alt"></i></a>`;
