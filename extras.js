@@ -306,37 +306,63 @@ function ufDaPlaca(placa) {
     const faixa = FAIXAS_PLACA_UF.find(([ini, fim]) => prefixo >= ini && prefixo <= fim);
     return faixa ? faixa[2] : null;
 }
+// Calendarios IPVA/licenciamento por UF e final de placa (1..9,0),
+// conferidos em fontes oficiais (Sefaz/Detran) em jan/2027, exercicios
+// 2026/2027 conforme o estado. Datas variam por ano: confirmar no Detran.
+const CALENDARIOS_UF = {
+    SP: { ipva: [[1,12],[1,13],[1,14],[1,15],[1,16],[1,19],[1,20],[1,21],[1,22],[1,23]], lic: [[7,31],[7,31],[8,31],[8,31],[9,30],[9,30],[10,31],[10,31],[11,30],[12,31]] },
+    RJ: { ipva: [[1,21],[1,22],[1,26],[1,27],[1,28],[1,29],[2,1],[2,2],[2,3],[1,19]], lic: [[7,31],[7,31],[8,31],[8,31],[8,31],[9,30],[9,30],[9,30],[9,30],[7,31]] },
+    MG: { ipva: [[2,15],[2,15],[2,16],[2,16],[2,17],[2,17],[2,18],[2,18],[2,19],[2,19]], lic: [[8,31],[8,31],[8,31],[9,30],[9,30],[9,30],[10,31],[10,31],[10,31],[10,31]] },
+    PR: { ipva: [[1,12],[1,12],[1,13],[1,13],[1,14],[1,14],[1,15],[1,15],[1,18],[1,18]], lic: [[8,13],[8,27],[9,9],[9,17],[9,28],[10,8],[10,20],[10,29],[11,12],[11,26]] },
+    RS: { ipva: [[4,30],[4,30],[4,30],[4,30],[4,30],[4,30],[4,30],[4,30],[4,30],[4,30]], lic: [[7,31],[7,31],[7,31],[7,31],[7,31],[7,31],[7,31],[7,31],[7,31],[7,31]] },
+    SC: { ipva: [[1,10],[2,10],[3,10],[4,10],[5,10],[6,10],[7,10],[8,10],[9,10],[10,10]], lic: [[3,31],[4,30],[5,31],[6,30],[7,31],[8,31],[9,30],[10,31],[11,30],[12,30]] },
+    BA: { ipva: [[3,30],[3,31],[4,29],[4,30],[5,28],[5,29],[6,29],[6,30],[7,30],[7,31]], lic: [[7,30],[7,31],[8,28],[8,31],[9,29],[9,30],[10,29],[10,30],[11,27],[11,30]] },
+    GO: { ipva: [[1,15],[1,15],[1,15],[1,15],[1,15],[1,15],[1,15],[1,15],[1,15],[1,15]], lic: [[9,15],[9,15],[10,15],[10,15],[10,15],[10,15],[10,15],[10,15],[10,15],[10,15]] },
+    PE: { ipva: [[2,5],[2,5],[2,10],[2,10],[2,19],[2,19],[2,20],[2,20],[2,25],[2,25]], lic: [[9,30],[9,30],[10,31],[10,31],[10,31],[11,30],[11,30],[11,30],[12,31],[12,31]] },
+    CE: { ipva: [[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30]], lic: [[3,10],[4,10],[5,10],[6,10],[7,10],[8,10],[9,10],[10,10],[11,10],[12,10]] },
+    DF: { ipva: [[2,23],[2,23],[2,24],[2,24],[2,25],[2,25],[2,26],[2,26],[2,27],[2,27]], lic: [[9,30],[9,30],[10,31],[10,31],[10,31],[11,30],[11,30],[11,30],[12,31],[12,31]] },
+    ES: { ipva: [[4,1],[4,1],[4,2],[4,2],[4,6],[4,6],[4,7],[4,7],[4,8],[4,8]], lic: [[9,9],[9,9],[9,10],[9,10],[9,11],[9,11],[9,14],[9,14],[9,15],[9,15]] },
+    PA: { ipva: [[1,6],[1,27],[2,24],[3,23],[4,20],[5,11],[6,15],[7,6],[7,27],[8,24]], lic: [[3,6],[3,27],[4,24],[5,22],[6,19],[7,10],[8,14],[9,4],[9,25],[10,23]] },
+    MA: { ipva: [[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27]], lic: [[6,4],[6,4],[6,8],[6,8],[6,15],[6,15],[6,22],[6,22],[6,29],[6,29]] },
+    MT: { ipva: [[3,31],[3,31],[3,31],[3,31],[4,30],[4,30],[4,30],[5,29],[5,29],[5,29]], lic: [[3,31],[3,31],[3,31],[4,30],[5,31],[6,30],[7,31],[8,31],[9,30],[10,31]] },
+    MS: { ipva: [[1,29],[1,29],[1,29],[1,29],[1,29],[1,29],[1,29],[1,29],[1,29],[1,29]], lic: [[6,30],[6,30],[6,30],[7,31],[7,31],[7,31],[8,31],[8,31],[9,30],[10,31]] },
+    PB: { ipva: [[1,29],[2,26],[3,31],[4,30],[5,31],[6,30],[7,30],[8,31],[9,30],[10,29]], lic: [[3,31],[4,30],[5,31],[6,30],[7,30],[8,31],[9,30],[10,29],[11,30],[12,30]] },
+    RN: { ipva: [[3,10],[3,10],[4,10],[4,10],[4,10],[5,11],[5,11],[5,11],[6,10],[6,10]], lic: [[3,10],[3,10],[4,10],[4,10],[4,10],[5,11],[5,11],[5,11],[6,10],[6,10]] },
+    AL: { ipva: [[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27]], lic: [[2,27],[2,27],[3,31],[3,31],[4,30],[4,30],[5,29],[5,29],[6,30],[6,30]] },
+    PI: { ipva: [[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30]], lic: [[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31]] },
+    AM: { ipva: [[1,30],[2,27],[3,31],[4,30],[5,29],[6,30],[7,31],[8,31],[9,30],[10,30]], lic: [[3,31],[4,30],[5,29],[6,30],[7,31],[8,31],[9,30],[10,30],[11,30],[12,29]] },
+    RO: { ipva: [[1,30],[1,30],[1,30],[2,27],[3,31],[4,30],[5,29],[6,30],[7,31],[8,31]], lic: [[3,31],[3,31],[3,31],[4,30],[5,29],[6,30],[7,31],[8,31],[9,30],[10,30]] },
+    TO: { ipva: [[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30],[1,30]], lic: [[9,30],[9,30],[10,30],[10,30],[10,30],[10,30],[10,30],[10,30],[10,30],[10,30]] },
+    SE: { ipva: [[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31]], lic: [[4,30],[4,30],[5,29],[5,29],[6,30],[7,31],[8,31],[9,30],[10,30],[11,30]] },
+    AC: { ipva: [[1,30],[1,30],[2,27],[2,27],[3,31],[3,31],[4,30],[4,30],[5,29],[5,29]], lic: [[5,29],[5,29],[6,30],[6,30],[7,31],[7,31],[8,31],[8,31],[9,30],[10,30]] },
+    AP: { ipva: [[4,17],[4,17],[4,17],[4,17],[4,17],[4,17],[4,17],[4,17],[4,17],[4,17]], lic: [[9,30],[9,30],[9,30],[9,30],[9,30],[9,30],[9,30],[9,30],[9,30],[9,30]] },
+    RR: { ipva: [[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27],[2,27]], lic: [[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31],[3,31]] },
+};
 function adicionarPrazosPelaPlaca() {
     const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
     const placa = (v && v.placa || '').replace(/[^A-Za-z0-9]/g, '');
     const final = placa.slice(-1);
     if (!/\d/.test(final)) { showToast('Cadastre a placa do veículo primeiro.', 'warning'); return; }
-    const uf = ufDaPlaca(placa);
-    if (uf && uf !== 'SP') {
-        showToast(`Placa de ${uf}: o calendário embutido é o de SP. Adicione os prazos do Detran-${uf} manualmente.`, 'warning', 8000);
-        return;
-    }
-    const diaIpva = { '1':12,'2':13,'3':14,'4':15,'5':16,'6':19,'7':20,'8':21,'9':22,'0':23 }[final];
-    const mesLic = { '1':7,'2':7,'3':8,'4':8,'5':9,'6':9,'7':10,'8':10,'9':11,'0':12 }[final];
+    const uf = ufDaPlaca(placa) || 'SP';
+    const cal = CALENDARIOS_UF[uf];
+    if (!cal) { showToast(`Calendário de ${uf} não confirmado. Adicione os prazos manualmente.`, 'warning', 8000); return; }
+    const idx = final === '0' ? 9 : Number(final) - 1;
     const hoje = new Date();
-    const proxima = (mes, dia) => {
-        let ano = hoje.getFullYear();
-        let d = new Date(ano, mes - 1, dia);
-        if (d < hoje) d = new Date(ano + 1, mes - 1, dia);
+    const proxima = ([mes, dia]) => {
+        let d = new Date(hoje.getFullYear(), mes - 1, dia);
+        if (d < hoje) d = new Date(hoje.getFullYear() + 1, mes - 1, dia);
         return d.toISOString().slice(0, 10);
     };
-    const ultimoDia = new Date(hoje.getFullYear(), mesLic, 0).getDate();
     const docs = _lerExtras('documentos', []);
     const porTipo = tipo => docs.findIndex(d => d.tipo === tipo);
-    const ipva = { id: 'ipva-auto', tipo: 'IPVA', vencimento: proxima(1, diaIpva) };
-    const lic = { id: 'lic-auto', tipo: 'Licenciamento', vencimento: proxima(mesLic, ultimoDia) };
-    [ipva, lic].forEach(novo => {
+    [{ id: 'ipva-auto', tipo: 'IPVA', vencimento: proxima(cal.ipva[idx]) },
+     { id: 'lic-auto', tipo: 'Licenciamento', vencimento: proxima(cal.lic[idx]) }].forEach(novo => {
         const i = porTipo(novo.tipo);
         if (i >= 0) docs[i] = novo; else docs.push(novo);
     });
     _gravarExtras('documentos', docs);
     renderizarDocumentos();
-    showToast('Prazos de SP adicionados pelo final da placa.', 'success');
+    showToast(`Prazos de ${uf} adicionados pelo final da placa. Confira no Detran-${uf}, o calendário muda todo ano.`, 'success', 6000);
 }
 function renderizarDocumentos() {
     const el = document.getElementById('perfil-documentos');
@@ -354,7 +380,7 @@ function renderizarDocumentos() {
     }).join('');
     el.innerHTML = `<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;"><i class="fas fa-file-alt"></i> Documentos e prazos</div>
         ${linhas || '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px;">Nenhum prazo cadastrado. Adicione IPVA, licenciamento, seguro…</div>'}
-        <button onclick="adicionarPrazosPelaPlaca()" style="width:100%;margin-top:8px;background:rgba(0,242,255,0.08);border:1px solid rgba(0,242,255,0.3);color:var(--accent);border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">Preencher IPVA e licenciamento pelo final da placa (SP)</button>
+        <button onclick="adicionarPrazosPelaPlaca()" style="width:100%;margin-top:8px;background:rgba(0,242,255,0.08);border:1px solid rgba(0,242,255,0.3);color:var(--accent);border-radius:8px;padding:8px;font-size:11px;font-weight:700;cursor:pointer;">Preencher IPVA e licenciamento pelo final da placa</button>
         <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:10px;">
             <select id="doc-tipo" style="padding:8px;border-radius:8px;">${TIPOS_DOCUMENTO.map(t => `<option>${t}</option>`).join('')}</select>
             <input type="date" id="doc-data" style="padding:8px;border-radius:8px;">
