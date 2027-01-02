@@ -309,6 +309,7 @@ function ufDaPlaca(placa) {
 // Calendarios IPVA/licenciamento por UF e final de placa (1..9,0),
 // conferidos em fontes oficiais (Sefaz/Detran) em jan/2027, exercicios
 // 2026/2027 conforme o estado. Datas variam por ano: confirmar no Detran.
+const CALENDARIOS_ANO = 2027; // ano-base da tabela abaixo
 const CALENDARIOS_UF = {
     SP: { ipva: [[1,12],[1,13],[1,14],[1,15],[1,16],[1,19],[1,20],[1,21],[1,22],[1,23]], lic: [[7,31],[7,31],[8,31],[8,31],[9,30],[9,30],[10,31],[10,31],[11,30],[12,31]] },
     RJ: { ipva: [[1,21],[1,22],[1,26],[1,27],[1,28],[1,29],[2,1],[2,2],[2,3],[1,19]], lic: [[7,31],[7,31],[8,31],[8,31],[8,31],[9,30],[9,30],[9,30],[9,30],[7,31]] },
@@ -362,7 +363,11 @@ function adicionarPrazosPelaPlaca() {
     });
     _gravarExtras('documentos', docs);
     renderizarDocumentos();
-    showToast(`Prazos de ${uf} adicionados pelo final da placa. Confira no Detran-${uf}, o calendário muda todo ano.`, 'success', 6000);
+    const defasado = new Date().getFullYear() > CALENDARIOS_ANO;
+    showToast(defasado
+        ? `Prazos de ${uf} adicionados, mas a tabela do app é de ${CALENDARIOS_ANO} e pode estar defasada. Confira no Detran-${uf} e peça atualização do app.`
+        : `Prazos de ${uf} adicionados pelo final da placa. Confira no Detran-${uf}, o calendário muda todo ano.`,
+        defasado ? 'warning' : 'success', 8000);
 }
 function renderizarDocumentos() {
     const el = document.getElementById('perfil-documentos');
