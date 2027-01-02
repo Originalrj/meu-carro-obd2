@@ -114,7 +114,9 @@ function medirPassoTeste() {
     _testeAtual.medindo = true;
     const amostras = [];
     const inicio = Date.now();
+    const meuTeste = _testeAtual;
     const coletar = () => {
+        if (_testeAtual !== meuTeste) return; // cancelado/trocado
         const v = (typeof getSensorValue === 'function') ? getSensorValue(p.sensor) : null;
         if (v !== null && v !== undefined && !Number.isNaN(v)) amostras.push(v);
         if (Date.now() - inicio < p.segundos * 1000) { setTimeout(coletar, 400); return; }

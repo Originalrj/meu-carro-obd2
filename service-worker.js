@@ -151,15 +151,3 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(cachePrimeiro(event));
     }
 });
-
-self.addEventListener('notificationclick', (event) => {
-    event.notification.close();
-    event.waitUntil(
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((lista) => {
-            for (const client of lista) {
-                if ('focus' in client) return client.focus();
-            }
-            if (self.clients.openWindow) return self.clients.openWindow('./');
-        })
-    );
-});

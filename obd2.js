@@ -381,6 +381,8 @@ const sensorHistory = {
     tempAmbiente: [],
     rpm: [],
     cargaMotor: [],
+    tensaoBateria: [],
+    tempMotor: [],
     timestamps: []
 };
 const MAX_HISTORY = 60;
@@ -438,6 +440,9 @@ function getConsumoMedioReal() {
 
 function addSensorHistory() {
     const now = Date.now();
+    // 1 amostra por segundo: sem isso, cada resposta de PID duplicava os
+    // valores velhos e a 'persistencia' do diagnostico era falsa.
+    if (sensorHistory.timestamps.length && now - sensorHistory.timestamps[sensorHistory.timestamps.length-1] < 900) return;
     sensorHistory.fuelTrimSTFT.push(leiturasOBD.fuelTrimSTFT);
     sensorHistory.fuelTrimLTFT.push(leiturasOBD.fuelTrimLTFT);
     sensorHistory.pressaoMAP.push(leiturasOBD.pressaoMAP);
@@ -448,6 +453,8 @@ function addSensorHistory() {
     sensorHistory.tempAmbiente.push(leiturasOBD.tempAmbiente);
     sensorHistory.rpm.push(leiturasOBD.rpm);
     sensorHistory.cargaMotor.push(leiturasOBD.cargaMotor);
+    sensorHistory.tensaoBateria.push(leiturasOBD.tensaoBateria);
+    sensorHistory.tempMotor.push(leiturasOBD.tempMotor);
     sensorHistory.timestamps.push(now);
     if (sensorHistory.timestamps.length > MAX_HISTORY) {
         for (const key in sensorHistory) sensorHistory[key].shift();
@@ -3034,6 +3041,7 @@ function parseObdResponse(response, pidCtx) {
         } else {
             // Sem dados reais suficientes - não inventar consumo
             if (!isSensorSupported('consumoRealLh')) leiturasOBD.consumoInstantaneo = null;
+            if (rpmReal !== null && rpmReal <= 300) leiturasOBD.consumoEsperado = 0; // motor desligado: sem consumo estimado
         }
     }
 
@@ -3172,6 +3180,11 @@ function renderizarResultadoScan() {
 
 // Scanner completo: 03 confirmados, 07 pendentes, 0A permanentes, 02 freeze frame
 async function runScanner() {
+    if (window._scanRodando) return;
+    window._scanRodando = true;
+    try { return await _runScannerInterno(); } finally { window._scanRodando = false; }
+}
+async function _runScannerInterno() {
     document.getElementById('scan-idle')?.classList.add('hidden');
     document.getElementById('scan-result')?.classList.add('hidden');
     document.getElementById('scan-active')?.classList.remove('hidden');
@@ -3378,7 +3391,7 @@ function renderizarDiagnostico() {
     } else if (ok('tempMotor') && L.tempMotor > 95) {
         if (nivelGeral !== 'critico') nivelGeral = 'alerta';
         alertas.push({ nivel: 'alerta', msg: 'Temperatura do motor elevada.', detalhe: `${L.tempMotor.toFixed(1)}°C — próximo do limite` });
-        sugestoes.push({ texto: 'Possível termostato travado aberto ou ventilador com defeito.', prioridade: 'media' });
+        sugestoes.push({ texto: 'Possível termostato travado fechado, ventoinha com defeito ou nível baixo de arrefecimento.', prioridade: 'media' });
     }
 
     // --- Tensão da Bateria ---
@@ -3711,7 +3724,7 @@ function renderizarDiagnostico() {
 
     // --- ANÁLISE DE CONSUMO ---
     const consumoContainer = document.getElementById('diag-consumo');
-    if (consumoContainer && L.consumoEsperado > 0) {
+    if (consumoContainer && L.consumoEsperado > 0 && typeof L.consumoInstantaneo === 'number') {
         const real = (typeof L.consumoInstantaneo === 'number') ? L.consumoInstantaneo : 0;
         const esperado = L.consumoEsperado;
         const delta = real - esperado;

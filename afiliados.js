@@ -68,7 +68,7 @@ function botoesAfiliadosHtml(nomePeca, compacto) {
     // diferenciar e só busca depois que o usuário escolhe a variante.
     const certeza = (typeof nivelCertezaPeca === 'function') ? nivelCertezaPeca(nomePeca) : { nivel: 'generica' };
     if (certeza.nivel === 'variacao' && certeza.regra.variantes.length) {
-        const nomeEsc = String(nomePeca).replace(/'/g, "\\'");
+        const nomeEsc = String(nomePeca).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
         const opcoes = certeza.regra.variantes.map(variante =>
             `<button onclick="escolherVarianteEComprar('${nomeEsc}', '${variante.id}', 'mercadoLivre')"
                 style="background:rgba(255,197,66,0.12); color:var(--warning); border:1px solid var(--warning);
