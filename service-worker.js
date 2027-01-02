@@ -1,4 +1,7 @@
-const CACHE_NAME = 'autogestaox-v79';
+const CACHE_NAME = 'autogestaox-v80';
+// Cache separado do leitor de notas (Tesseract): sobrevive às trocas de
+// versão do app, para não baixar vários MB de novo a cada atualização.
+const CACHE_OCR = 'autogestaox-ocr-v1';
 
 // Arquivos do próprio app. Todos os scripts carregados pelo index.html precisam
 // estar aqui, senão o PWA abre offline sem uma parte das funcionalidades.
@@ -17,6 +20,7 @@ const APP_ASSETS = [
     './anomaly-db.js',
     './obd2.js',
     './ui.js',
+    './nota-foto.js',
     './telemetria.js',
     './drive-sync.js',
     './manifest.json',
@@ -59,16 +63,23 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys()
             .then((keys) => Promise.all(
-                keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+                keys.filter((k) => k !== CACHE_NAME && k !== CACHE_OCR).map((k) => caches.delete(k))
             ))
             .then(() => self.clients.claim())
     );
 });
 
+function ehUrlLeitorNota(url) {
+    return (url.hostname === 'cdnjs.cloudflare.com' && url.pathname.startsWith('/ajax/libs/tesseract.js/5.1.1/'))
+        || (url.hostname === 'cdn.jsdelivr.net' && (url.pathname.startsWith('/npm/tesseract.js@5.1.1/') || url.pathname.startsWith('/npm/tesseract.js-core@5.1.0/')))
+        || (url.hostname === 'tessdata.projectnaptha.com' && url.pathname.startsWith('/4.0.0_fast/'));
+}
 function salvarNoCache(request, response) {
     if (!response || response.status !== 200) return Promise.resolve();
     const clone = response.clone();
-    return caches.open(CACHE_NAME)
+    let nomeCache = CACHE_NAME;
+    try { if (ehUrlLeitorNota(new URL(request.url))) nomeCache = CACHE_OCR; } catch (e) {}
+    return caches.open(nomeCache)
         .then((cache) => cache.put(request, clone))
         .catch(() => null);
 }
@@ -146,7 +157,12 @@ self.addEventListener('fetch', (event) => {
     // sem cache, para nunca exibir preço/posto/ficha desatualizados.
     const ehCdnEstatica = CDN_ASSETS.includes(url.href)
         || (url.hostname === 'cdnjs.cloudflare.com' && url.pathname.startsWith('/ajax/libs/font-awesome/'))
-        || (url.hostname === 'unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/'));
+        || (url.hostname === 'unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/'))
+        // Leitor de notas (Tesseract.js): biblioteca, worker, núcleo e
+        // idioma português. NÃO é precacheado (são vários MB); fica em
+        // cache depois do primeiro uso, para ler nota offline depois.
+        // A foto nunca passa por aqui: a leitura é local no aparelho.
+        || ehUrlLeitorNota(url);
     if (ehCdnEstatica) {
         event.respondWith(cachePrimeiro(event));
     }

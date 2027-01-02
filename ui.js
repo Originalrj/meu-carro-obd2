@@ -233,7 +233,16 @@ function excluirVeiculoRecente(idx) {
     const nome = `${v.marca || ''} ${v.modelo || ''}`.trim() || 'este veículo';
     if (!confirm(`Excluir "${nome}"?\n\nTodos os dados locais deste veículo serão removidos.`)) return;
 
-    if (v.id) removerChavesVeiculo(v.id);
+    if (v.id) {
+        // Fotos das notas deste veículo saem do IndexedDB junto.
+        try {
+            const regs = JSON.parse(localStorage.getItem("car_v" + v.id + "_maint_records") || "[]");
+            if (Array.isArray(regs) && typeof excluirFotoNota === 'function') {
+                regs.forEach(r => { if (r && r.fotoNotaId) excluirFotoNota(r.fotoNotaId).catch(() => null); });
+            }
+        } catch (e) {}
+        removerChavesVeiculo(v.id);
+    }
     vehicles.splice(idx, 1);
     if (vehicles.length === 0) {
         localStorage.removeItem("car_vehicles");
@@ -1629,6 +1638,7 @@ function registrarTrocaItem(nomeItem, categoria) {
     if (inpKm) inpKm.value = kmAtual || '';
 
     editandoManutencaoIndex = null;
+    if (typeof resetarFotoNotaModal === 'function') resetarFotoNotaModal();
     const tit = document.getElementById('maint-modal-titulo');
     if (tit) tit.textContent = 'NOVO REGISTRO — ' + nomeItem.toUpperCase();
     const btn = document.getElementById('maint-save-btn');
@@ -2282,6 +2292,7 @@ function renderizarAlertasManutencao() {
 function openMaintModal() { document.getElementById('modal-maint-wrapper').classList.remove('hidden'); }
 function closeMaintModal() {
     document.getElementById('modal-maint-wrapper').classList.add('hidden');
+    if (typeof resetarFotoNotaModal === 'function') resetarFotoNotaModal();
     editandoManutencaoIndex = null;
     const btn = document.getElementById('maint-save-btn');
     if (btn) btn.textContent = 'Registrar';
@@ -2314,6 +2325,12 @@ function saveMaintRecord() {
 
     const catalogoMatch = CATALOGO_MANUTENCAO.find(c => registroDoCatalogo({ item }, c));
     const registro = { sistema, item, catalogoId: catalogoMatch ? catalogoMatch.id : null, marca, oficina, data, km, custoPeca, custoMao, notas, criadoEm: new Date().toISOString() };
+    // Foto da nota (nota-foto.js): define fotoNotaId agora e devolve a
+    // gravação no IndexedDB para depois do registro salvo.
+    const registroAnteriorFoto = editandoManutencaoIndex !== null ? registrosManutencao[editandoManutencaoIndex] : null;
+    const persistirFotoNota = (typeof aplicarFotoNotaAoRegistro === 'function')
+        ? aplicarFotoNotaAoRegistro(registro, registroAnteriorFoto)
+        : (() => Promise.resolve());
 
     if (editandoManutencaoIndex !== null) {
         registro.criadoEm = registrosManutencao[editandoManutencaoIndex].criadoEm || registro.criadoEm;
@@ -2324,6 +2341,7 @@ function saveMaintRecord() {
         showToast("Manutenção registrada com sucesso!", "success");
     }
     salvarRegistrosManutencao();
+    persistirFotoNota();
     if (atualizarKmVeiculo(km, 'manutencao')) {
         showToast(`Odômetro atualizado para ${km.toLocaleString('pt-BR')} km — prazos das outras manutenções recalculados.`, "info", 6000);
     }
@@ -2402,6 +2420,7 @@ function renderizarHistoricoManutencao() {
             <td>${custoMao > 0 ? 'R$ ' + custoMao.toFixed(2) : '--'}</td>
             <td>${total > 0 ? 'R$ ' + total.toFixed(2) : '--'}</td>
             <td>
+                ${r.fotoNotaId ? `<button class="icon-btn" style="background:none; border:none; color:var(--accent); cursor:pointer;" onclick="verFotoNotaRegistro(${r.indexOriginal})" aria-label="Ver foto da nota"><i class="fas fa-camera"></i></button>` : ''}
                 <button class="icon-btn" style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="editarRegistroManutencao(${r.indexOriginal})" aria-label="Editar registro de manutenção"><i class="fas fa-pen"></i></button>
                 <button class="icon-btn" style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="removerRegistroManutencao(${r.indexOriginal})" aria-label="Remover registro de manutenção"><i class="fas fa-trash-alt"></i></button>
             </td>
@@ -2411,8 +2430,10 @@ function renderizarHistoricoManutencao() {
 
 function removerRegistroManutencao(index) {
     if (!registrosManutencao[index]) return;
-    if (!confirm(`Remover o registro "${registrosManutencao[index].item}"?`)) return;
+    const fotoIdRemover = registrosManutencao[index].fotoNotaId;
+    if (!confirm(`Remover o registro "${registrosManutencao[index].item}"${fotoIdRemover ? ' e a foto da nota' : ''}?`)) return;
     registrosManutencao.splice(index, 1);
+    if (fotoIdRemover && typeof excluirFotoNota === 'function') excluirFotoNota(fotoIdRemover).catch(() => null);
     salvarRegistrosManutencao();
     renderizarHistoricoManutencao();
     renderizarSaudeVeiculo();
@@ -2434,6 +2455,7 @@ function editarRegistroManutencao(index) {
     document.getElementById('maint-custo-mao').value = r.custoMao || '';
     document.getElementById('maint-notas').value = r.notas || '';
 
+    if (typeof prepararFotoNotaEdicao === 'function') prepararFotoNotaEdicao(r);
     const btn = document.getElementById('maint-save-btn');
     if (btn) btn.textContent = 'Salvar Alterações';
     const ttl = document.getElementById('maint-modal-titulo');
@@ -2642,7 +2664,7 @@ function coletarDadosCompletos() {
     const atualizadoEm = localStorage.getItem("car_dados_atualizados_em") || null;
     return {
         appNome: "AutoGestão X",
-        versaoFormato: 9,
+        versaoFormato: 10, // v10: fotosNota opcional no backup manual (nunca no Drive)
         exportadoEm: new Date().toISOString(),
         atualizadoEm: atualizadoEm,
         vehicles: vehicles,
@@ -2700,9 +2722,22 @@ function atualizarLogCount() {
 
 // Baixa um arquivo .json com todos os dados do veículo — serve como backup
 // e também como forma de levar os dados para outro dispositivo/instalação.
-function exportarDadosJSON() {
+async function exportarDadosJSON() {
     if (!confirm("O arquivo de backup contém placa, VIN/chassi, histórico e localização dos abastecimentos. Guarde em local seguro.\n\nExportar mesmo assim?")) return;
     const dados = coletarDadosCompletos();
+    // Fotos das notas: só entram neste arquivo manual, e só se ele
+    // confirmar. Na sincronização com o Drive elas nunca vão.
+    let fotos = [];
+    if (typeof coletarFotosParaBackup === 'function') {
+        try { fotos = await coletarFotosParaBackup(); } catch (e) { fotos = []; }
+    }
+    let incluiuFotos = false;
+    if (fotos.length) {
+        const mb = fotos.reduce((soma, f) => soma + f.dados.length, 0) / (1024 * 1024);
+        const avisoTamanho = mb > 4 ? "\n\nAtenção: o arquivo fica grande (mais de 4 MB) e pode ser chato de enviar/guardar." : "";
+        incluiuFotos = confirm(`Incluir as ${fotos.length} foto(s) de nota da manutenção (aprox. ${mb.toFixed(1).replace('.', ',')} MB)?${avisoTamanho}\n\nElas ficam só dentro deste arquivo. Sem incluir, o backup vai sem as fotos e os registros continuam valendo.`);
+        if (incluiuFotos) dados.fotosNota = fotos;
+    }
     const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const marcaArquivo = (dados.veiculo.marca || 'veiculo').replace(/\s+/g, '_');
@@ -2715,6 +2750,8 @@ function exportarDadosJSON() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    if (fotos.length && !incluiuFotos) showToast('Backup exportado sem as fotos das notas.', 'info', 5000);
+    if (incluiuFotos) showToast(`Backup exportado com ${fotos.length} foto(s) de nota.`, 'success', 5000);
 }
 
 
@@ -2829,8 +2866,15 @@ function normalizarBackup(dados) {
     const atualizadoEm = (typeof dados.atualizadoEm === 'string' && !Number.isNaN(Date.parse(dados.atualizadoEm)))
         ? dados.atualizadoEm
         : (typeof dados.exportadoEm === 'string' && !Number.isNaN(Date.parse(dados.exportadoEm)) ? dados.exportadoEm : null);
+    // Fotos das notas (backup manual v10+): validadas uma a uma.
+    // null = arquivo sem fotos (backup antigo ou vindo do Drive) —
+    // restaurar não pode quebrar nem apagar as fotos locais referenciadas.
+    let fotosNota = null;
+    if (Array.isArray(dados.fotosNota) && typeof validarFotoNotaBackup === 'function') {
+        fotosNota = dados.fotosNota.slice(0, 200).map(validarFotoNotaBackup).filter(Boolean);
+    }
     return {
-        vehicles, activeIdx, dadosPorVeiculo, atualizadoEm,
+        vehicles, activeIdx, dadosPorVeiculo, atualizadoEm, fotosNota,
         registrosManutencao: _sanitizarColecao(dados.registrosManutencao),
         planoAquisicao: _sanitizarColecao(dados.planoAquisicao || dados.checklistPecas),
         abastecimentos: _sanitizarColecao(dados.abastecimentos)
@@ -2890,14 +2934,28 @@ function aplicarBackupNormalizado(norm) {
     renderizarHistoricoManutencao();
     renderizarPlanoNecessidades();
     if (typeof renderizarExtrasPerfil === 'function') renderizarExtrasPerfil();
+    // Fotos das notas: restaura as do arquivo (se vierem) e apaga as
+    // que nenhum registro referencia mais. Backup antigo/Drive sem
+    // fotos mantém as locais que os registros ainda apontam.
+    if (typeof podarFotosNotaOrfas === 'function') {
+        const finalizarFotos = () => podarFotosNotaOrfas(
+            typeof idsFotosReferenciadas === 'function' ? idsFotosReferenciadas() : []);
+        if (Array.isArray(norm.fotosNota) && norm.fotosNota.length && typeof restaurarFotosDoBackup === 'function') {
+            restaurarFotosDoBackup(norm.fotosNota)
+                .then(finalizarFotos)
+                .catch(() => showToast('Dados restaurados, mas as fotos das notas não couberam neste aparelho.', 'warning', 8000));
+        } else {
+            finalizarFotos();
+        }
+    }
 }
 
 // Lê um arquivo .json exportado anteriormente e substitui os dados locais
 function importarDadosJSON(inputEl) {
     const file = inputEl.files[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-        showToast("Arquivo muito grande para um backup (máx. 5 MB).", "error");
+    if (file.size > 30 * 1024 * 1024) {
+        showToast("Arquivo muito grande para um backup (máx. 30 MB).", "error");
         inputEl.value = '';
         return;
     }
@@ -2908,7 +2966,9 @@ function importarDadosJSON(inputEl) {
             const norm = normalizarBackup(dados);
             if (!norm) throw new Error("Formato de arquivo inválido.");
             const resumo = norm.vehicles.map(v => `${v.marca} ${v.modelo}`.trim() || v.placa || 'veículo').join(', ');
-            if (!confirm(`Isso vai substituir os dados atuais deste dispositivo por:\n\n${norm.vehicles.length} veículo(s): ${resumo}\n\nDeseja continuar?`)) {
+            const resumoFotos = Array.isArray(norm.fotosNota) && norm.fotosNota.length
+                ? `\n${norm.fotosNota.length} foto(s) de nota da manutenção` : '';
+            if (!confirm(`Isso vai substituir os dados atuais deste dispositivo por:\n\n${norm.vehicles.length} veículo(s): ${resumo}${resumoFotos}\n\nDeseja continuar?`)) {
                 inputEl.value = '';
                 return;
             }

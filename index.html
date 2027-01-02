@@ -129,6 +129,23 @@
                     </div>
                     <div style="margin-bottom:15px;"><label for="maint-notas">Notas</label><textarea id="maint-notas" rows="2" placeholder="Detalhes adicionais..."></textarea></div>
 
+                    <div style="margin-bottom:15px; border:1px dashed rgba(255,255,255,0.18); border-radius:12px; padding:12px;">
+                        <div style="font-weight:800; font-size:12px; color:var(--accent); margin-bottom:6px;"><i class="fas fa-camera"></i> FOTO DA NOTA</div>
+                        <small style="color:#94a3b8; display:block; margin-bottom:10px;">Tire uma foto da nota/oficina: o app lê peça, valor, data e KM e pré-preenche o formulário para você conferir. A foto é lida e guardada <strong>só neste aparelho</strong> — não é enviada para nenhum servidor. Na primeira leitura ele baixa o leitor de notas (precisa de internet uma vez); a foto em si nunca sai daqui.</small>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                            <button type="button" class="btn-main" style="margin-bottom:0;" onclick="document.getElementById('maint-foto-input').click()"><i class="fas fa-camera"></i> Tirar foto</button>
+                            <button type="button" class="btn-main" style="margin-bottom:0; background:var(--glass); color:var(--text); border:1px solid rgba(255,255,255,0.1);" onclick="document.getElementById('maint-foto-input-galeria').click()"><i class="fas fa-images"></i> Da galeria</button>
+                        </div>
+                        <input type="file" id="maint-foto-input" accept="image/*" capture="environment" class="hidden" onchange="aoEscolherFotoNota(this)">
+                        <input type="file" id="maint-foto-input-galeria" accept="image/*" class="hidden" onchange="aoEscolherFotoNota(this)">
+                        <div id="maint-foto-previa" class="hidden" style="margin-top:12px; text-align:center;">
+                            <img id="maint-foto-img" alt="Prévia da foto da nota" style="max-width:100%; max-height:260px; border-radius:10px;">
+                            <button type="button" class="tab-btn" style="display:block; margin:8px auto 0;" onclick="removerFotoNotaModal()"><i class="fas fa-trash-alt"></i> Remover foto</button>
+                        </div>
+                        <div id="maint-foto-status" aria-live="polite" style="font-size:12px; color:#cbd5e1; margin-top:10px;"></div>
+                        <div id="maint-foto-itens"></div>
+                    </div>
+
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                         <button id="maint-save-btn" class="btn-main" onclick="saveMaintRecord()">Salvar</button>
                         <button class="btn-main" style="background:var(--glass); color:#fff; border:1px solid rgba(255,255,255,0.1)" onclick="closeMaintModal()">Cancelar</button>
@@ -144,7 +161,10 @@
                     <small style="color:#94a3b8">O sistema monitora dinamicamente sua quilometragem para calcular a próxima troca de óleo.</small>
                 </div>
 
-                <button class="btn-main" onclick="openMaintModal()"><i class="fas fa-plus"></i> Adicionar Registro</button>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                    <button class="btn-main" onclick="openMaintModal()"><i class="fas fa-plus"></i> Adicionar Registro</button>
+                    <button class="btn-main" style="background:rgba(0,242,255,0.08); color:var(--accent); border:1px solid rgba(0,242,255,0.3);" onclick="abrirRegistroComFotoNota()"><i class="fas fa-camera"></i> Foto da nota</button>
+                </div>
 
                 <div class="glass-card" style="margin-top: 20px; padding: 15px 10px; overflow-x: auto;">
                     <div style="margin-bottom: 15px; padding: 0 8px;">
@@ -430,7 +450,7 @@
             <!-- BACKUP (sempre visível) -->
             <div class="glass-card" style="margin-top:10px;">
                 <div style="font-weight:700; font-size:13px; color:var(--accent); margin-bottom:5px;"><i class="fas fa-database"></i> Backup e Transferência de Dados</div>
-                <small style="color:#94a3b8; display:block; margin-bottom:15px;">Salve um arquivo com todos os seus dados (veículo, histórico de manutenção e plano de aquisição) para guardar ou levar para outro dispositivo.</small>
+                <small style="color:#94a3b8; display:block; margin-bottom:15px;">Salve um arquivo com todos os seus dados (veículo, histórico de manutenção e plano de aquisição) para guardar ou levar para outro dispositivo. As fotos das notas só entram nesse arquivo se você confirmar na exportação — elas nunca vão para o Google Drive.</small>
 
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                     <button class="btn-main" style="background:var(--glass); color:var(--text); border:1px solid rgba(255,255,255,0.1); margin-bottom:0;" onclick="exportarDadosJSON()">
@@ -556,6 +576,7 @@
 <script src="anomaly-db.js"></script>
 <script src="obd2.js"></script>
 <script src="ui.js"></script>
+<script src="nota-foto.js"></script>
 <script src="telemetria.js"></script>
 <script src="drive-sync.js"></script>
 <script>
