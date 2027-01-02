@@ -3052,9 +3052,9 @@ function parseObdResponse(response, pidCtx) {
                 const litrosRestante = ((novoNivel / 100) * tanqueCap).toFixed(1);
                 const elLiters = document.getElementById('val-liters');
                 if (elLiters) elLiters.innerText = litrosRestante;
-                if (!modoSimulacao && nivelAnterior > 0 && novoNivel > nivelAnterior + 10) {
-                    detectarAbastecimento(nivelAnterior, novoNivel);
-                }
+                // Baseline persistido + pendência de confirmação (nunca
+                // registra sozinho): ver registrarLeituraNivelCombustivel.
+                registrarLeituraNivelCombustivel(novoNivel);
                 nivelCombustivelAnterior = novoNivel;
             }
         }
@@ -4904,54 +4904,628 @@ function sugerirPostoHistorico() {
     return nomes.sort();
 }
 
-async function detectarAbastecimento(nivelAntes, nivelDepois) {
-    if (modoSimulacao) return; // simulação nunca grava abastecimento real
-    if (nivelAntes === null || nivelAntes === undefined) return;
-    if (nivelDepois > nivelAntes + 10) {
-        const tanqueCap = getTanqueCapacidade ? getTanqueCapacidade() : (parseInt(localStorage.getItem("car_tanque_capacidade")) || 50);
-        const litros = ((nivelDepois - nivelAntes) / 100) * tanqueCap;
-        const kmAtual = getKmAtual ? getKmAtual() : (parseInt(localStorage.getItem("car_km")) || 0);
-        const posicao = await obterPosicaoAtual();
+// ==========================================
+// DETECÇÃO DE ABASTECIMENTO PELO NÍVEL DO TANQUE (PID 2F)
+// ==========================================
+// O nível é percentual aproximado do sensor (varia com inclinação), então
+// litros daqui são ESTIMATIVA (~), nunca medição da bomba — e nenhum
+// abastecimento é registrado sem a confirmação do usuário.
+// Fluxo: guarda o último nível conhecido por veículo (baseline, com
+// timestamp e km). Subida >= 8 pontos percentuais vira UMA pendência de
+// confirmação (modal se o app estiver aberto; notificação do service
+// worker se estiver em segundo plano e houver permissão; senão a
+// pendência espera e aparece ao abrir). Confirmar/descartar limpa a
+// pendência e atualiza o baseline.
+const NIVEL_SUBIDA_MIN_PCT = 8;
+// Subida pequena pode ser oscilação/inclinação ou abastecimento em curso:
+// o baseline só acompanha queda ou variação de até 2 pontos, para a subida
+// gradual (leituras seguidas durante o abastecimento) acumular até o limiar.
+const NIVEL_OSCILACAO_PCT = 2;
+// Baseline velho demais não serve de comparação (pode ter havido vários
+// abastecimentos no meio): recomeça do nível atual sem disparar.
+const NIVEL_BASELINE_VALIDADE_MS = 14 * 24 * 60 * 60 * 1000;
 
-        let postoDetectado = "";
-        if (posicao) {
-            const postos = await buscarPostosProximos(posicao.lat, posicao.lng);
-            if (postos.length > 0 && postos[0].distancia < 100) {
-                postoDetectado = postos[0].nome;
-            }
-        }
+function _chaveNivel(nome) {
+    return (typeof chaveV === 'function') ? chaveV(nome) : 'car_' + nome;
+}
+function lerBaselineNivel() {
+    try {
+        const b = JSON.parse(localStorage.getItem(_chaveNivel('nivel_combustivel_baseline')) || 'null');
+        return (b && Number.isFinite(Number(b.nivel))) ? b : null;
+    } catch (e) { return null; }
+}
+function salvarBaselineNivel(nivel) {
+    try {
+        localStorage.setItem(_chaveNivel('nivel_combustivel_baseline'), JSON.stringify({
+            nivel: parseFloat(Number(nivel).toFixed(1)),
+            em: Date.now(),
+            km: (typeof getKmAtual === 'function') ? getKmAtual() : null
+        }));
+    } catch (e) {}
+}
+function lerPendenciaAbastecimento() {
+    try {
+        const p = JSON.parse(localStorage.getItem(_chaveNivel('abastecimento_pendente')) || 'null');
+        return (p && p.id) ? p : null;
+    } catch (e) { return null; }
+}
+function salvarPendenciaAbastecimento(p) {
+    try { localStorage.setItem(_chaveNivel('abastecimento_pendente'), JSON.stringify(p)); } catch (e) {}
+}
+function limparPendenciaAbastecimento() {
+    try { localStorage.removeItem(_chaveNivel('abastecimento_pendente')); } catch (e) {}
+}
 
-        const abast = {
-            data: new Date().toISOString(),
-            litros: parseFloat(litros.toFixed(1)),
-            nivelAntes: parseFloat(nivelAntes.toFixed(1)),
-            nivelDepois: parseFloat(nivelDepois.toFixed(1)),
-            km: kmAtual,
-            posto: postoDetectado,
-            geo: posicao,
-            snapshot: {
-                fuelTrimSTFT: hasSensorValue('fuelTrimSTFT') ? parseFloat(leiturasOBD.fuelTrimSTFT.toFixed(1)) : null,
-                fuelTrimLTFT: hasSensorValue('fuelTrimLTFT') ? parseFloat(leiturasOBD.fuelTrimLTFT.toFixed(1)) : null,
-                consumo: hasSensorValue('consumoInstantaneo') ? parseFloat(leiturasOBD.consumoInstantaneo.toFixed(1)) : null,
-                nivelO2: hasSensorValue('nivelO2') ? parseFloat(leiturasOBD.nivelO2.toFixed(2)) : null,
-                tempCatalisador: hasSensorValue('tempCatalisador') ? parseFloat(leiturasOBD.tempCatalisador.toFixed(0)) : (hasSensorValue('tempPosCatalisador') ? parseFloat(leiturasOBD.tempPosCatalisador.toFixed(0)) : null),
-                tempMotor: hasSensorValue('tempMotor') ? parseFloat(leiturasOBD.tempMotor.toFixed(1)) : null,
-                pressaoMAP: hasSensorValue('pressaoMAP') ? parseFloat(leiturasOBD.pressaoMAP.toFixed(0)) : null,
-                etanolPercent: _snapVal('etanolPercent', 0),
-                o2Sensor1: _snapVal('o2Sensor1', 2),
-                o2Oscilacao: calcularOscilacaoO2()
-            }
-        };
-
-        abastecimentos.push(abast);
-        salvarAbastecimentos();
-
-        const msgPosto = postoDetectado ? ` — ${postoDetectado}` : '';
-        showToast(`Abastecimento detectado! ~${litros.toFixed(1)}L${msgPosto}`, "info");
-        if (typeof renderizarAbastecimentos === 'function') renderizarAbastecimentos();
-        capturarBaselineCombustivel();
-        resetarAcumuladores();
+// Decisão pura a partir do baseline: 'baseline' (atualiza e segue),
+// 'pendencia' (subida que parece abastecimento), 'aguardar' (já há
+// pendência ou subida em curso) ou 'ignorar' (leitura inválida).
+function avaliarSubidaNivel(baseline, nivelAtual, pendenciaExistente, agora) {
+    const nivel = Number(nivelAtual);
+    if (!Number.isFinite(nivel) || nivel < 0 || nivel > 100) return { acao: 'ignorar' };
+    if (pendenciaExistente) return { acao: 'aguardar' };
+    if (!baseline || !Number.isFinite(Number(baseline.nivel))) return { acao: 'baseline', nivel };
+    const ts = agora || Date.now();
+    if (baseline.em && (ts - baseline.em) > NIVEL_BASELINE_VALIDADE_MS) return { acao: 'baseline', nivel };
+    const delta = nivel - Number(baseline.nivel);
+    if (delta >= NIVEL_SUBIDA_MIN_PCT) {
+        return { acao: 'pendencia', nivelAntes: Number(baseline.nivel), nivelDepois: nivel, deltaPct: delta };
     }
+    if (delta <= NIVEL_OSCILACAO_PCT) return { acao: 'baseline', nivel };
+    return { acao: 'aguardar', deltaPct: delta };
+}
+
+function estimarLitrosAbastecimento(deltaPct, capacidade) {
+    if (!(Number(capacidade) > 0) || !Number.isFinite(Number(deltaPct))) return null;
+    return parseFloat(((Number(deltaPct) / 100) * Number(capacidade)).toFixed(1));
+}
+
+// Capacidade conhecida de verdade: campo do perfil do veículo ou, na
+// falta, a sugestão por modelo da base do app. Sem nenhuma das duas,
+// devolve null e a confirmação pede os litros (só mostra o percentual) —
+// nada de assumir 50 L em silêncio para estimar.
+function capacidadeTanqueParaEstimativa(veiculo) {
+    const perfil = parseFloat(veiculo && veiculo.tanqueCapacidade);
+    if (perfil >= 10 && perfil <= 200) return { litros: perfil, fonte: 'perfil' };
+    if (typeof TANQUE_POR_MODELO !== 'undefined' && veiculo && veiculo.modelo) {
+        const nome = String(veiculo.modelo).toLowerCase();
+        const entradas = Object.entries(TANQUE_POR_MODELO).sort((a, b) => b[0].length - a[0].length);
+        for (const [chave, litros] of entradas) {
+            if (nome.includes(chave)) return { litros, fonte: 'modelo' };
+        }
+    }
+    return { litros: null, fonte: null };
+}
+
+// Preço pré-preenchido: último preço que ele registrou ou, na falta, a
+// referência ANP do município. Sempre editável no modal.
+function precoSugeridoAbastecimento() {
+    const comPreco = (Array.isArray(abastecimentos) ? abastecimentos : [])
+        .filter(a => Number(a.precoLitro) > 0)
+        .sort((a, b) => new Date(b.data) - new Date(a.data));
+    if (comPreco.length) return { preco: Number(comPreco[0].precoLitro), fonte: 'seu último preço registrado' };
+    if (typeof precoReferenciaAtualANP === 'function') {
+        const ref = precoReferenciaAtualANP();
+        if (ref && ref.media > 0) return { preco: ref.media, fonte: 'referência ANP (' + ref.ref.rotulo + ')' };
+    }
+    return { preco: null, fonte: null };
+}
+
+// ==========================================
+// CALIBRAÇÃO PELO TANQUE CHEIO
+// ==========================================
+// Quando ele completa o tanque e informa os litros reais da bomba, o par
+// (nível antes/depois, litros reais, capacidade) fica guardado por
+// veículo. A estimativa futura é corrigida pela razão média
+// litros reais / litros estimados dos últimos eventos (curva do sensor),
+// limitada à faixa sã 0,7–1,3 para um registro errado não distorcer tudo.
+const CALIBRACAO_FATOR_MIN = 0.7;
+const CALIBRACAO_FATOR_MAX = 1.3;
+const CALIBRACAO_EVENTOS_USADOS = 5;
+
+function lerCalibracaoTanque() {
+    try {
+        const c = JSON.parse(localStorage.getItem(_chaveNivel('calibracao_tanque')) || 'null');
+        return (c && Array.isArray(c.eventos)) ? c.eventos : [];
+    } catch (e) { return []; }
+}
+function salvarCalibracaoTanque(eventos) {
+    try {
+        localStorage.setItem(_chaveNivel('calibracao_tanque'),
+            JSON.stringify({ eventos: eventos.slice(-10), atualizadoEm: new Date().toISOString() }));
+    } catch (e) {}
+}
+
+// Fator de correção a partir dos eventos de tanque cheio com capacidade
+// conhecida. Evento com razão absurda (litros digitados errados) é
+// ignorado em vez de puxar a média.
+function fatorCalibracaoTanque(eventos) {
+    const razoes = (Array.isArray(eventos) ? eventos : [])
+        .filter(e => e && Number(e.litrosReais) > 0 && Number(e.capacidade) > 0 &&
+            Number(e.nivelDepois) > Number(e.nivelAntes))
+        .map(e => Number(e.litrosReais) / (((Number(e.nivelDepois) - Number(e.nivelAntes)) / 100) * Number(e.capacidade)))
+        .filter(r => r >= 0.5 && r <= 1.6)
+        .slice(-CALIBRACAO_EVENTOS_USADOS);
+    if (!razoes.length) return null;
+    const media = razoes.reduce((s, r) => s + r, 0) / razoes.length;
+    return {
+        fator: Math.min(CALIBRACAO_FATOR_MAX, Math.max(CALIBRACAO_FATOR_MIN, media)),
+        eventos: razoes.length
+    };
+}
+
+// Sem capacidade conhecida, o tanque cheio ainda calibra: litros reais por
+// ponto percentual do sensor viram uma capacidade efetiva média.
+function capacidadeEfetivaCalibrada(eventos) {
+    const capacidades = (Array.isArray(eventos) ? eventos : [])
+        .filter(e => e && Number(e.litrosReais) > 0 && Number(e.nivelDepois) > Number(e.nivelAntes))
+        .map(e => Number(e.litrosReais) / ((Number(e.nivelDepois) - Number(e.nivelAntes)) / 100))
+        .filter(cap => cap >= 20 && cap <= 150)
+        .slice(-CALIBRACAO_EVENTOS_USADOS);
+    if (!capacidades.length) return null;
+    return {
+        capacidade: parseFloat((capacidades.reduce((s, c) => s + c, 0) / capacidades.length).toFixed(1)),
+        eventos: capacidades.length
+    };
+}
+
+// Estimativa final: com capacidade, delta% x capacidade x fator; sem
+// capacidade mas com calibração, delta% x capacidade efetiva; sem nada,
+// null (pede os litros, só mostra o percentual).
+function estimativaLitrosCalibrada(deltaPct, capacidade, eventos) {
+    const delta = Number(deltaPct);
+    if (!Number.isFinite(delta) || delta <= 0) return { litros: null, calibrado: false };
+    if (Number(capacidade) > 0) {
+        const base = (delta / 100) * Number(capacidade);
+        const cal = fatorCalibracaoTanque(eventos);
+        if (cal) {
+            return {
+                litros: parseFloat((base * cal.fator).toFixed(1)),
+                calibrado: true, fator: parseFloat(cal.fator.toFixed(3)), eventosCalibracao: cal.eventos
+            };
+        }
+        return { litros: parseFloat(base.toFixed(1)), calibrado: false };
+    }
+    const efetiva = capacidadeEfetivaCalibrada(eventos);
+    if (efetiva) {
+        return {
+            litros: parseFloat(((delta / 100) * efetiva.capacidade).toFixed(1)),
+            calibrado: true, capacidadeEfetiva: efetiva.capacidade, eventosCalibracao: efetiva.eventos
+        };
+    }
+    return { litros: null, calibrado: false };
+}
+
+// Guarda o evento de tanque cheio confirmado por ele. Razão absurda não
+// entra (provável erro de digitação) — o abastecimento em si é registrado
+// de qualquer forma, só a calibração é pulada.
+function registrarCalibracaoTanque(pendencia, litrosReais) {
+    const litros = Number(litrosReais);
+    if (!pendencia || !(litros > 0)) return null;
+    const delta = Number(pendencia.nivelDepois) - Number(pendencia.nivelAntes);
+    if (!(delta >= NIVEL_SUBIDA_MIN_PCT)) return null;
+    if (Number(pendencia.capacidade) > 0) {
+        const razao = litros / ((delta / 100) * Number(pendencia.capacidade));
+        if (razao < 0.5 || razao > 1.6) return null;
+    } else {
+        const capacidadeEfetiva = litros / (delta / 100);
+        if (capacidadeEfetiva < 20 || capacidadeEfetiva > 150) return null;
+    }
+    const eventos = lerCalibracaoTanque();
+    eventos.push({
+        nivelAntes: pendencia.nivelAntes,
+        nivelDepois: pendencia.nivelDepois,
+        litrosReais: litros,
+        capacidade: pendencia.capacidade || null,
+        tanqueCheio: true,
+        em: new Date().toISOString()
+    });
+    salvarCalibracaoTanque(eventos);
+    return fatorCalibracaoTanque(eventos);
+}
+
+// ==========================================
+// CRUZAMENTO COM O CONSUMO HISTÓRICO
+// ==========================================
+// Litros estimados x km desde o último abastecimento dão um consumo
+// implícito; se fugir muito do histórico dele, o modal avisa para conferir
+// os litros — sem bloquear a confirmação (pode ser viagem, carga, etc.).
+const CONSUMO_DESVIO_ALERTA = 0.35;
+
+// Consumo histórico tanque a tanque (mesma faixa sã do resto do app:
+// intervalo fora de 2–30 km/L é dado errado e não entra) + km desde o
+// último abastecimento registrado.
+function dadosConsumoHistorico(lista, kmAtual) {
+    const validos = (Array.isArray(lista) ? lista : [])
+        .filter(a => Number.isFinite(Number(a.km)) && Number(a.km) > 0 && Number(a.litros) > 0)
+        .sort((a, b) => Number(a.km) - Number(b.km));
+    let totalKm = 0, totalLitros = 0, intervalos = 0;
+    for (let i = 1; i < validos.length; i++) {
+        const dKm = Number(validos[i].km) - Number(validos[i - 1].km);
+        const litros = Number(validos[i].litros);
+        if (dKm <= 0) continue;
+        const kmL = dKm / litros;
+        if (kmL < 2 || kmL > 30) continue;
+        totalKm += dKm;
+        totalLitros += litros;
+        intervalos++;
+    }
+    if (intervalos < 2 || totalLitros <= 0) return null; // histórico insuficiente
+    const ultimo = validos[validos.length - 1];
+    const kmDesdeUltimo = Number(kmAtual) - Number(ultimo.km);
+    if (!(kmDesdeUltimo > 0)) return null;
+    return {
+        consumoHistorico: parseFloat((totalKm / totalLitros).toFixed(1)),
+        intervalos,
+        kmDesdeUltimo
+    };
+}
+
+function avaliarConsumoImplicito(litros, kmDesdeUltimo, consumoHistorico) {
+    if (!(Number(litros) > 0) || !(Number(kmDesdeUltimo) > 0) || !(Number(consumoHistorico) > 0)) {
+        return { avaliavel: false };
+    }
+    const implicito = Number(kmDesdeUltimo) / Number(litros);
+    const desvio = implicito / Number(consumoHistorico) - 1;
+    return {
+        avaliavel: true,
+        consumoImplicito: parseFloat(implicito.toFixed(1)),
+        consumoHistorico: Number(consumoHistorico),
+        kmDesdeUltimo: Number(kmDesdeUltimo),
+        desvioPct: Math.round(desvio * 100),
+        foraDaFaixa: Math.abs(desvio) > CONSUMO_DESVIO_ALERTA
+    };
+}
+
+// Cada leitura válida do PID 2F passa por aqui (durante a conexão e na
+// reconexão, comparando com o baseline persistido da sessão anterior).
+function registrarLeituraNivelCombustivel(nivelAtual) {
+    if (modoSimulacao) return; // simulação nunca gera pendência real
+    const baseline = lerBaselineNivel();
+    const decisao = avaliarSubidaNivel(baseline, nivelAtual, lerPendenciaAbastecimento());
+    if (decisao.acao === 'baseline') {
+        // Não grava a cada leitura do sensor: só quando o nível mexeu de
+        // verdade ou o baseline envelheceu.
+        const mexeu = !baseline || Math.abs(decisao.nivel - Number(baseline.nivel)) >= 0.5;
+        const velho = !baseline || !baseline.em || (Date.now() - baseline.em) > 10 * 60 * 1000;
+        if (mexeu || velho) salvarBaselineNivel(decisao.nivel);
+    } else if (decisao.acao === 'pendencia') {
+        detectarAbastecimento(decisao.nivelAntes, decisao.nivelDepois);
+    }
+}
+
+// Cria a pendência (uma por evento) e entrega para confirmação. Nunca
+// registra o abastecimento por conta própria.
+async function detectarAbastecimento(nivelAntes, nivelDepois) {
+    if (modoSimulacao) return null;
+    if (!Number.isFinite(Number(nivelAntes)) || !Number.isFinite(Number(nivelDepois))) return null;
+    if (lerPendenciaAbastecimento()) return null; // já há uma aguardando decisão
+    const deltaPct = Number(nivelDepois) - Number(nivelAntes);
+    if (deltaPct < NIVEL_SUBIDA_MIN_PCT) return null;
+
+    const veiculo = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    const capacidade = capacidadeTanqueParaEstimativa(veiculo);
+    const preco = precoSugeridoAbastecimento();
+    const estimativa = estimativaLitrosCalibrada(deltaPct, capacidade.litros, lerCalibracaoTanque());
+    const kmAtual = (typeof getKmAtual === 'function') ? getKmAtual() : null;
+    const consumo = dadosConsumoHistorico(abastecimentos, kmAtual);
+    const pendencia = {
+        id: 'nivel-' + Date.now(),
+        nivelAntes: parseFloat(Number(nivelAntes).toFixed(1)),
+        nivelDepois: parseFloat(Number(nivelDepois).toFixed(1)),
+        deltaPct: parseFloat(deltaPct.toFixed(1)),
+        litrosEstimados: estimativa.litros,
+        calibrado: !!estimativa.calibrado,
+        fatorCalibracao: estimativa.fator || null,
+        capacidadeEfetiva: estimativa.capacidadeEfetiva || null,
+        eventosCalibracao: estimativa.eventosCalibracao || 0,
+        capacidade: capacidade.litros,
+        fonteCapacidade: capacidade.fonte,
+        precoSugerido: preco.preco,
+        fontePreco: preco.fonte,
+        // Cruzamento com o consumo histórico (aviso no modal, sem bloquear).
+        consumoHistorico: consumo ? consumo.consumoHistorico : null,
+        kmDesdeUltimo: consumo ? consumo.kmDesdeUltimo : null,
+        postoSugerido: '',
+        geo: null,
+        km: kmAtual,
+        detectadoEm: new Date().toISOString()
+    };
+    // Grava já: se o app fechar antes da entrega, a pendência sobrevive.
+    salvarPendenciaAbastecimento(pendencia);
+
+    // Posto sugerido pelo GPS: confirmado (ANP/OSM) perto do ponto, ou o
+    // posto do mapa mais próximo. Só sugestão — ele confirma ou troca.
+    try {
+        const posicao = await obterPosicaoAtual();
+        if (posicao) {
+            pendencia.geo = posicao;
+            if (typeof nomePostoConfirmadoPerto === 'function') {
+                pendencia.postoSugerido = nomePostoConfirmadoPerto(posicao.lat, posicao.lng) || '';
+            }
+            if (!pendencia.postoSugerido) {
+                const postos = await buscarPostosProximos(posicao.lat, posicao.lng);
+                if (postos.length && postos[0].distancia <= 300) pendencia.postoSugerido = postos[0].nome;
+            }
+            salvarPendenciaAbastecimento(pendencia);
+        }
+    } catch (e) { /* sem GPS/posto, a confirmação segue sem sugestão */ }
+
+    entregarPendenciaAbastecimento(pendencia);
+    return pendencia;
+}
+
+// App aberto e visível: modal. Em segundo plano com permissão:
+// notificação do service worker que abre o app no modal. Sem permissão:
+// a pendência fica guardada e aparece ao abrir (verificarPendencia...).
+function entregarPendenciaAbastecimento(pendencia) {
+    const visivel = typeof document !== 'undefined' && document.visibilityState === 'visible';
+    if (visivel) {
+        abrirConfirmacaoAbastecimentoDetectado(pendencia);
+        return;
+    }
+    notificarPendenciaAbastecimento(pendencia);
+}
+
+async function notificarPendenciaAbastecimento(pendencia) {
+    try {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+        const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null;
+        if (!reg || !reg.showNotification) return false;
+        const litrosTxt = pendencia.litrosEstimados
+            ? `~${String(pendencia.litrosEstimados).replace('.', ',')} L estimados pelo nível. `
+            : `Nível subiu ${String(pendencia.deltaPct).replace('.', ',')} pontos. `;
+        await reg.showNotification('Parece que você abasteceu', {
+            body: litrosTxt + 'Toque para confirmar litros e preço.',
+            tag: 'abastecimento-pendente',
+            icon: 'icons/icon-192.png',
+            data: { url: './?confirmar-abastecimento=1' }
+        });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Ao abrir o app (ou voltar para ele): se há pendência guardada, mostra a
+// confirmação. É o caminho de quem não deu permissão de notificação.
+function verificarPendenciaAbastecimento() {
+    if (modoSimulacao) return;
+    const pendencia = lerPendenciaAbastecimento();
+    if (!pendencia) return;
+    if (document.getElementById('modal-confirmar-abast')) return;
+    if (document.getElementById('modal-abast')) return; // ele está ajustando no formulário
+    abrirConfirmacaoAbastecimentoDetectado(pendencia);
+}
+
+function abrirConfirmacaoAbastecimentoDetectado(pendencia) {
+    if (!pendencia) return;
+    document.getElementById('modal-confirmar-abast')?.remove();
+    const fmt = (n) => String(n).replace('.', ',');
+    const totalSugerido = (pendencia.litrosEstimados && pendencia.precoSugerido)
+        ? parseFloat((pendencia.litrosEstimados * pendencia.precoSugerido).toFixed(2)) : null;
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'modal-confirmar-abast';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Confirmar abastecimento detectado');
+    modal.innerHTML = `
+        <div class="modal-content glass-card" style="max-width:440px; max-height:88vh; overflow-y:auto; padding:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <h4 style="margin:0; color:var(--accent);">Parece que você abasteceu</h4>
+                <button class="icon-btn" onclick="document.getElementById('modal-confirmar-abast').remove()" style="background:none; border:none; color:#94a3b8; font-size:1.2rem; cursor:pointer;" aria-label="Decidir depois">✕</button>
+            </div>
+            <div style="font-size:12px; color:#cbd5e1; line-height:1.6; margin-bottom:12px;">
+                O nível do tanque subiu de <strong>${fmt(pendencia.nivelAntes)}%</strong> para <strong>${fmt(pendencia.nivelDepois)}%</strong>
+                (+${fmt(pendencia.deltaPct)} pontos)${pendencia.litrosEstimados ? `, o que dá <strong>~${fmt(pendencia.litrosEstimados)} L</strong>${pendencia.capacidade ? ` num tanque de ${pendencia.capacidade} L${pendencia.fonteCapacidade === 'modelo' ? ' (capacidade sugerida pelo modelo — confira no perfil)' : ''}` : ''}` : ''}.
+                ${pendencia.calibrado ? `<div style="font-size:11px; color:#86efac; margin-top:6px;">✓ Estimativa calibrada pelo seu tanque, com base em ${pendencia.eventosCalibracao} tanque(s) cheio(s) que você confirmou${pendencia.fatorCalibracao ? ` (fator de correção ${fmt(pendencia.fatorCalibracao)})` : ''}.</div>` : ''}
+                <div style="font-size:11px; color:#94a3b8; margin-top:6px;">O nível do sensor é aproximado e varia com a inclinação do carro: os litros são estimativa e podem errar alguns litros. Ajuste para o valor da bomba. Nada é registrado sem a sua confirmação.</div>
+                ${!pendencia.litrosEstimados ? '<div style="font-size:11px; color:#fbbf24; margin-top:6px;">Sem a capacidade do tanque no perfil, não dá para estimar os litros — informe quantos foram. Você pode preencher a capacidade em Perfil → veículo.</div>' : ''}
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-bottom:12px;">
+                <div>
+                    <label for="confirmar-abast-litros" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Litros ${pendencia.litrosEstimados ? '(~estimado)' : '*'}</label>
+                    <input type="text" inputmode="decimal" id="confirmar-abast-litros" value="${pendencia.litrosEstimados ?? ''}" placeholder="Ex: 32,5"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label for="confirmar-abast-preco" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Preço/L (R$)</label>
+                    <input type="text" inputmode="decimal" id="confirmar-abast-preco" value="${pendencia.precoSugerido ? Number(pendencia.precoSugerido).toFixed(2).replace('.', ',') : ''}" placeholder="Ex: 5,89"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label for="confirmar-abast-total" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Total (R$)</label>
+                    <input type="text" inputmode="decimal" id="confirmar-abast-total" value="${totalSugerido ? totalSugerido.toFixed(2).replace('.', ',') : ''}" placeholder="Ex: 191,43"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+            </div>
+            ${pendencia.fontePreco ? `<div style="font-size:11px; color:#94a3b8; margin:-6px 0 12px;">Preço pré-preenchido: ${escapeHtml(pendencia.fontePreco)}. Ajuste para o preço da bomba.</div>` : ''}
+            <div id="confirmar-abast-aviso-consumo" style="display:none; background:rgba(251,191,36,0.08); border:1px solid rgba(251,191,36,0.4); border-radius:8px; padding:10px; margin-bottom:12px; font-size:12px; color:#fde68a; line-height:1.5;"></div>
+            <label style="display:flex; gap:8px; align-items:flex-start; font-size:12px; color:#e2e8f0; margin-bottom:14px; cursor:pointer;">
+                <input type="checkbox" id="confirmar-abast-tanque-cheio" style="margin-top:2px;">
+                <span><strong>Completei o tanque</strong> <span style="color:#94a3b8;">— com os litros reais da bomba acima, isso calibra as próximas estimativas pelo nível do seu carro.</span></span>
+            </label>
+
+            <div style="display:grid; grid-template-columns:2fr 1fr; gap:10px; margin-bottom:14px;">
+                <div>
+                    <label for="confirmar-abast-posto" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Posto</label>
+                    <input type="text" id="confirmar-abast-posto" value="${escapeHtml(pendencia.postoSugerido || '')}" placeholder="Nome do posto" autocomplete="off"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label for="confirmar-abast-km" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">KM atual</label>
+                    <input type="number" id="confirmar-abast-km" value="${pendencia.km || ''}"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+                <button class="btn-main" onclick="descartarPendenciaAbastecimento()" style="background:rgba(255,255,255,0.05); color:#94a3b8; border:1px solid rgba(255,255,255,0.1); padding:10px;">Não abasteci</button>
+                <button class="btn-main" onclick="ajustarPendenciaAbastecimento()" style="background:rgba(255,255,255,0.05); color:#e2e8f0; border:1px solid rgba(255,255,255,0.15); padding:10px;">Ajustar</button>
+                <button class="btn-main" onclick="confirmarPendenciaAbastecimento()" style="padding:10px;">Confirmar</button>
+            </div>
+            <div style="font-size:10px; color:#94a3b8; margin-top:8px; text-align:center;">Fechar sem decidir guarda a pendência para a próxima abertura.</div>
+        </div>`;
+    document.body.appendChild(modal);
+
+    // Litros/preço/total se recalculam entre si; o total também é editável
+    // (quem sabe o total da nota pode digitar ele e o preço se ajusta).
+    const elLitros = document.getElementById('confirmar-abast-litros');
+    const elPreco = document.getElementById('confirmar-abast-preco');
+    const elTotal = document.getElementById('confirmar-abast-total');
+    const num = (el) => parseFloat(String(el.value || '').replace(',', '.')) || 0;
+    const fmtCampo = (n) => n ? n.toFixed(2).replace('.', ',') : '';
+    if (!elLitros || !elPreco || !elTotal) return;
+    const recalcularTotal = () => { const t = num(elLitros) * num(elPreco); elTotal.value = fmtCampo(t); };
+    elLitros.addEventListener('input', recalcularTotal);
+    elPreco.addEventListener('input', recalcularTotal);
+    elTotal.addEventListener('input', () => {
+        const litros = num(elLitros), total = num(elTotal);
+        if (litros > 0 && total > 0) elPreco.value = fmtCampo(total / litros);
+    });
+
+    // Cruzamento com o consumo histórico: avisa (sem bloquear) se os
+    // litros implicam consumo muito fora do normal dele. Recalcula ao
+    // editar os litros.
+    const avisoConsumo = document.getElementById('confirmar-abast-aviso-consumo');
+    const atualizarAvisoConsumo = () => {
+        if (!avisoConsumo) return;
+        const avaliacao = avaliarConsumoImplicito(num(elLitros), pendencia.kmDesdeUltimo, pendencia.consumoHistorico);
+        if (avaliacao.avaliavel && avaliacao.foraDaFaixa) {
+            avisoConsumo.style.display = 'block';
+            avisoConsumo.innerHTML = `<strong>Esse valor foge do seu consumo normal.</strong> ` +
+                `${String(avaliacao.kmDesdeUltimo).replace('.', ',')} km desde o último abastecimento com esses litros dão ` +
+                `~${String(avaliacao.consumoImplicito).replace('.', ',')} km/L, contra ~${String(avaliacao.consumoHistorico).replace('.', ',')} km/L do seu histórico. ` +
+                `Confira os litros — se estiverem certos (viagem, carga, ar-condicionado), pode confirmar mesmo assim.`;
+        } else {
+            avisoConsumo.style.display = 'none';
+            avisoConsumo.innerHTML = '';
+        }
+    };
+    elLitros.addEventListener('input', atualizarAvisoConsumo);
+    atualizarAvisoConsumo();
+}
+
+// Confirmou: registra com os valores da tela (editados ou estimados),
+// limpa a pendência e atualiza o baseline para o nível detectado.
+function confirmarPendenciaAbastecimento() {
+    const pendencia = lerPendenciaAbastecimento();
+    if (!pendencia) { document.getElementById('modal-confirmar-abast')?.remove(); return; }
+    const num = (id) => parseFloat(String(document.getElementById(id)?.value || '').replace(',', '.')) || 0;
+    const litros = num('confirmar-abast-litros');
+    if (!(litros > 0)) { showToast('Informe quantos litros foram abastecidos.', 'error'); return; }
+    const precoLitro = num('confirmar-abast-preco');
+    const totalDigitado = num('confirmar-abast-total');
+    const custoTotal = totalDigitado > 0 ? parseFloat(totalDigitado.toFixed(2))
+        : (precoLitro > 0 ? parseFloat((litros * precoLitro).toFixed(2)) : 0);
+    const km = parseInt(document.getElementById('confirmar-abast-km')?.value, 10) || pendencia.km || 0;
+    const posto = (document.getElementById('confirmar-abast-posto')?.value || '').trim();
+    const tanqueCheio = !!document.getElementById('confirmar-abast-tanque-cheio')?.checked;
+
+    abastecimentos.push({
+        data: pendencia.detectadoEm || new Date().toISOString(),
+        litros,
+        nivelAntes: pendencia.nivelAntes,
+        nivelDepois: pendencia.nivelDepois,
+        km,
+        posto,
+        precoLitro: precoLitro || undefined,
+        custoTotal: custoTotal || undefined,
+        geo: pendencia.geo || null,
+        origem: 'nivel-tanque',
+        tanqueCheio: tanqueCheio ? true : undefined,
+        litrosEstimadosPeloNivel: pendencia.litrosEstimados !== null && litros === pendencia.litrosEstimados ? true : undefined,
+        snapshot: {
+            fuelTrimSTFT: _snapVal('fuelTrimSTFT', 1),
+            fuelTrimLTFT: _snapVal('fuelTrimLTFT', 1),
+            consumo: _snapVal('consumoInstantaneo', 1),
+            nivelO2: _snapVal('nivelO2', 2),
+            tempCatalisador: _snapVal('tempCatalisador', 0) ?? _snapVal('tempPosCatalisador', 0),
+            tempMotor: _snapVal('tempMotor', 1),
+            pressaoMAP: _snapVal('pressaoMAP', 0),
+            etanolPercent: _snapVal('etanolPercent', 0),
+            o2Sensor1: _snapVal('o2Sensor1', 2),
+            o2Oscilacao: modoSimulacao ? null : calcularOscilacaoO2()
+        }
+    });
+    salvarAbastecimentos();
+    // Tanque cheio com litros reais: calibra as próximas estimativas.
+    const calibrou = tanqueCheio ? registrarCalibracaoTanque(pendencia, litros) : null;
+    if (km > 0 && typeof atualizarKmVeiculo === 'function') atualizarKmVeiculo(km, 'abastecimento');
+    limparPendenciaAbastecimento();
+    salvarBaselineNivel(pendencia.nivelDepois);
+    document.getElementById('modal-confirmar-abast')?.remove();
+    showToast(`Abastecimento registrado: ${String(litros).replace('.', ',')}L${custoTotal > 0 ? ' — R$ ' + custoTotal.toFixed(2).replace('.', ',') : ''}${tanqueCheio ? (calibrou || lerCalibracaoTanque().length ? ' · estimativa do tanque calibrada' : ' · calibração pulada (litros muito fora do nível)') : ''}`, 'success');
+    if (typeof renderizarAbastecimentos === 'function') renderizarAbastecimentos();
+    capturarBaselineCombustivel();
+    resetarAcumuladores();
+}
+
+// "Não abasteci": descarta a pendência e o baseline passa a ser o nível
+// atual detectado, para a mesma subida não disparar de novo.
+function descartarPendenciaAbastecimento() {
+    const pendencia = lerPendenciaAbastecimento();
+    limparPendenciaAbastecimento();
+    if (pendencia) salvarBaselineNivel(pendencia.nivelDepois);
+    document.getElementById('modal-confirmar-abast')?.remove();
+    showToast('Tudo bem — nada foi registrado.', 'info');
+}
+
+// "Ajustar": abre o formulário completo pré-preenchido. A pendência só é
+// limpa quando ele salva lá (confirmarAbastecimento) — se cancelar, ela
+// continua guardada para a próxima abertura.
+function ajustarPendenciaAbastecimento() {
+    const pendencia = lerPendenciaAbastecimento();
+    document.getElementById('modal-confirmar-abast')?.remove();
+    if (!pendencia) return;
+    registrarAbastecimentoManual({
+        posto: pendencia.postoSugerido || '',
+        preco: pendencia.precoSugerido || null,
+        litros: pendencia.litrosEstimados || null,
+        pendenciaNivelId: pendencia.id
+    });
+}
+
+// Pendência guardada aparece ao abrir o app, ao voltar do segundo plano e
+// ao tocar na notificação (o service worker foca/abre com
+// ?confirmar-abastecimento=1 e também manda mensagem para a aba aberta).
+if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('DOMContentLoaded', () => {
+        // Pequena espera para não competir com a tela de boas-vindas.
+        setTimeout(verificarPendenciaAbastecimento, 1200);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') verificarPendenciaAbastecimento();
+    });
+}
+if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.tipo === 'confirmar-abastecimento') {
+            verificarPendenciaAbastecimento();
+        }
+    });
+}
+
+// Estado do modal de registro: sugestões cruzadas (OSM+ANP), posto
+// escolhido na lista e se o GPS está longe de posto confirmado.
+let _abastSugestoesPosto = [];
+let _abastPostoEscolhido = null;
+let _abastLongePosto = false;
+// Pendência do nível do tanque sendo ajustada neste formulário: ao salvar,
+// ela é limpa e o baseline atualiza (ver confirmarAbastecimento).
+let _abastPendenciaNivelId = null;
+
+function selecionarPostoAbast(i) {
+    const s = _abastSugestoesPosto[i];
+    if (!s) return;
+    _abastPostoEscolhido = s;
+    const input = document.getElementById('abast-posto');
+    if (input) input.value = s.nome;
+    document.querySelectorAll('#modal-abast [data-sugestao-abast]').forEach(el => {
+        el.style.borderColor = Number(el.getAttribute('data-sugestao-abast')) === i
+            ? 'rgba(0,242,255,0.6)' : 'rgba(255,255,255,0.05)';
+    });
 }
 
 async function registrarAbastecimentoManual(prefill) {
@@ -4966,12 +5540,41 @@ async function registrarAbastecimentoManual(prefill) {
     }
     const historico = sugerirPostoHistorico();
 
+    // Sugestões cruzadas OSM + registro ANP e avaliação do local: se o GPS
+    // estiver longe de posto confirmado (registrando de casa, por exemplo),
+    // o modal pergunta qual foi o posto em vez de gravar sem nome em
+    // silêncio — com "Salvar sem posto" para não travar quem só quer salvar.
+    _abastSugestoesPosto = [];
+    _abastPostoEscolhido = (prefill && prefill.geoPosto) ? prefill.geoPosto : null;
+    _abastLongePosto = false;
     let postosProximos = [];
     let nomeDetectado = (prefill && prefill.posto) || '';
     if (posicao) {
         showToast("🔍 Buscando postos próximos...", "info");
-        postosProximos = await buscarPostosProximos(posicao.lat, posicao.lng);
-        if (!nomeDetectado) {
+        const promessaANP = (typeof obterPostosANPArea === 'function')
+            ? Promise.race([
+                obterPostosANPArea(posicao.lat, posicao.lng),
+                new Promise(resolve => setTimeout(() => resolve(null), 5000))
+            ]).catch(() => null)
+            : Promise.resolve(null);
+        const [osm, anp] = await Promise.all([buscarPostosProximos(posicao.lat, posicao.lng), promessaANP]);
+        postosProximos = osm;
+        const osmCruzavel = osm.map(p => ({
+            nome: p.nome, marca: p.marca, endereco: '', lat: p.lat, lng: p.lng, dist: p.distancia
+        }));
+        const cruzados = (typeof cruzarPostosANP === 'function')
+            ? cruzarPostosANP(osmCruzavel, anp, posicao.lat, posicao.lng, 5000)
+            : osmCruzavel;
+        _abastSugestoesPosto = (typeof postosPertoDoPonto === 'function')
+            ? postosPertoDoPonto(posicao.lat, posicao.lng, cruzados).slice(0, 6)
+            : cruzados.slice(0, 6);
+        if (!nomeDetectado && !(prefill && prefill.posto)) {
+            const avaliacao = (typeof avaliarLocalAbastecimento === 'function')
+                ? avaliarLocalAbastecimento(posicao, cruzados, Array.isArray(anp))
+                : { longe: false };
+            _abastLongePosto = !!avaliacao.longe;
+        }
+        if (!nomeDetectado && !_abastLongePosto) {
             const geo = await reverseGeocode(posicao.lat, posicao.lng);
             if (geo?.address) {
                 const a = geo.address;
@@ -4979,6 +5582,10 @@ async function registrarAbastecimentoManual(prefill) {
             }
         }
     }
+    const sugestoesHtml = _abastSugestoesPosto.length ? _abastSugestoesPosto : postosProximos.slice(0, 5).map(p => ({
+        nome: p.nome, marca: p.marca, endereco: '', lat: p.lat, lng: p.lng, distPonto: p.distancia
+    }));
+    _abastSugestoesPosto = sugestoesHtml;
 
     const modal = document.createElement('div');
     modal.className = 'modal-overlay';
@@ -5005,23 +5612,28 @@ async function registrarAbastecimentoManual(prefill) {
                     list="abast-postos-list" autocomplete="off"
                     style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
                 <datalist id="abast-postos-list">
-                    ${historico.map(n => `<option value="${escapeHtml(n)}">`).join('')}
+                    ${[...new Set([...historico, ...sugestoesHtml.map(s => s.nome)])].map(n => `<option value="${escapeHtml(n)}">`).join('')}
                 </datalist>
             </div>
 
-            ${postosProximos.length > 0 ? `
+            ${_abastLongePosto ? `
+            <div style="background:rgba(251,191,36,0.08); border:1px solid rgba(251,191,36,0.4); border-radius:8px; padding:10px; margin-bottom:12px; font-size:12px; color:#fde68a; line-height:1.5;">
+                <strong>Qual foi o posto?</strong> Sua localização atual está longe de um posto confirmado — parece que você está registrando fora do local. Escolha o posto abaixo (a localização salva será a do posto) ou digite o nome. Se preferir, salve sem posto e confirme depois.
+            </div>` : ''}
+
+            ${sugestoesHtml.length > 0 ? `
             <div style="margin-bottom:12px;">
-                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">📍 Postos próximos</label>
-                <div style="max-height:120px; overflow-y:auto; margin-top:4px;">
-                    ${postosProximos.slice(0, 5).map(p => `
-                        <div onclick="document.getElementById('abast-posto').value = this.getAttribute('data-nome')"
-                            data-nome="${escapeHtml(p.nome)}"
-                            style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; border:1px solid rgba(255,255,255,0.05);">
-                            <div>
-                                <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}</div>
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">📍 ${_abastLongePosto ? 'Postos confirmados mais perto' : 'Postos próximos'}</label>
+                <div style="max-height:160px; overflow-y:auto; margin-top:4px;">
+                    ${sugestoesHtml.map((p, i) => `
+                        <div onclick="selecionarPostoAbast(${i})" data-sugestao-abast="${i}"
+                            style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.05);">
+                            <div style="min-width:0;">
+                                <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}${(typeof seloANPHtml === 'function') ? seloANPHtml(p, false) : ''}</div>
                                 ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p.marca, true) : (p.marca ? `<div style="font-size:10px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:10px; color:#94a3b8;">Bandeira não informada</div>`)}
+                                ${p.endereco ? `<div style="font-size:10px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.endereco)}</div>` : ''}
                             </div>
-                            <div style="font-size:11px; color:var(--accent);">${Number(p.distancia) || 0}m</div>
+                            <div style="font-size:11px; color:var(--accent); white-space:nowrap;">${(typeof formatarDistancia === 'function' && Number.isFinite(p.distPonto)) ? formatarDistancia(p.distPonto) : (Number(p.distPonto) || 0) + 'm'}</div>
                         </div>
                     `).join('')}
                 </div>
@@ -5043,8 +5655,9 @@ async function registrarAbastecimentoManual(prefill) {
             ${(typeof precoReferenciaAtualANP === 'function' && precoReferenciaAtualANP()) ? (() => { const r = precoReferenciaAtualANP(); return `<div style="font-size:11px; color:#94a3b8; margin:-6px 0 12px;">Referência ANP (${escapeHtml(r.ref.rotulo)}, ${formatarSemanaANP(r.ref.semana)}): média R$ ${r.media.toFixed(2).replace('.', ',')} (${r.min.toFixed(2).replace('.', ',')}–${r.max.toFixed(2).replace('.', ',')}). Ajuste para o preço real da bomba.</div>`; })() : ''}
             <div id="abast-resultado" style="font-size:11px; color:#94a3b8; margin-bottom:12px; min-height:16px;"></div>
 
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="display:grid; grid-template-columns:${_abastLongePosto ? '1fr 1fr 1fr' : '1fr 1fr'}; gap:10px;">
                 <button class="btn-main" onclick="fecharModalAbast()" style="background:rgba(255,255,255,0.05); color:#94a3b8; border:1px solid rgba(255,255,255,0.1); padding:10px;">Cancelar</button>
+                ${_abastLongePosto ? '<button class="btn-main" onclick="confirmarAbastecimento(true)" style="background:rgba(255,255,255,0.05); color:#94a3b8; border:1px solid rgba(255,255,255,0.1); padding:10px;">Salvar sem posto</button>' : ''}
                 <button class="btn-main" onclick="confirmarAbastecimento()" style="padding:10px;">Salvar</button>
             </div>
 
@@ -5057,9 +5670,11 @@ async function registrarAbastecimentoManual(prefill) {
     const postoInput = document.getElementById('abast-posto');
     const precoInput = document.getElementById('abast-preco');
     const resultadoDiv = document.getElementById('abast-resultado');
+    _abastPendenciaNivelId = (prefill && prefill.pendenciaNivelId) || null;
     if (prefill) {
         if (prefill.posto && postoInput) postoInput.value = prefill.posto;
         if (prefill.preco != null && prefill.preco !== '' && precoInput) precoInput.value = prefill.preco;
+        if (prefill.litros != null && prefill.litros !== '' && litrosInput) litrosInput.value = prefill.litros;
     }
 
     function atualizarResultado() {
@@ -5081,9 +5696,19 @@ function fecharModalAbast() {
     if (m) m.remove();
 }
 
-async function confirmarAbastecimento() {
+async function confirmarAbastecimento(semPosto) {
     const litros = parseFloat(document.getElementById('abast-litros').value) || 0;
     if (!(litros > 0)) { showToast("Quantidade inválida.", "error"); return; }
+
+    // Longe de posto confirmado e sem nome: pergunta antes de gravar.
+    // "Salvar sem posto" é a saída explícita para quem só quer salvar.
+    const postoDigitado = (document.getElementById('abast-posto').value || '').trim();
+    if (_abastLongePosto && !postoDigitado && !semPosto) {
+        const resultado = document.getElementById('abast-resultado');
+        if (resultado) resultado.innerHTML = '<span style="color:#fbbf24; font-weight:700;">Qual foi o posto? Escolha na lista, digite o nome ou toque em "Salvar sem posto".</span>';
+        document.getElementById('abast-posto').focus();
+        return;
+    }
 
     const kmAtual = getKmAtual ? getKmAtual() : (parseInt(localStorage.getItem("car_km")) || 0);
     const nivelAtual = (typeof getSensorValue === 'function' && !modoSimulacao) ? getSensorValue('nivelCombustivel') : null;
@@ -5091,7 +5716,16 @@ async function confirmarAbastecimento() {
     if (tanqueCap > 0 && litros > tanqueCap * 1.2 && !confirm(`Litros (${litros}) acima da capacidade do tanque (${tanqueCap}L). Salvar mesmo assim?`)) return;
     const posicao = await obterPosicaoAtual();
 
-    const posto = document.getElementById('abast-posto').value || "";
+    const posto = postoDigitado;
+    // Posto escolhido na lista (nome confere): a localização salva é a do
+    // posto, não a do GPS de onde ele está registrando. Nome digitado à
+    // mão mantém o GPS atual.
+    const escolhido = (_abastPostoEscolhido && _abastPostoEscolhido.nome === posto)
+        ? _abastPostoEscolhido
+        : _abastSugestoesPosto.find(s => s.nome === posto) || null;
+    const geoSalvar = (escolhido && escolhido.lat !== null && escolhido.lng !== null && Number.isFinite(Number(escolhido.lat)) && Number.isFinite(Number(escolhido.lng)))
+        ? { lat: parseFloat(Number(escolhido.lat).toFixed(6)), lng: parseFloat(Number(escolhido.lng).toFixed(6)) }
+        : posicao;
     const precoLitro = parseFloat(document.getElementById('abast-preco').value) || 0;
     const kmInput = parseInt(document.getElementById('abast-km').value) || kmAtual;
     const custoTotal = precoLitro > 0 ? parseFloat((litros * precoLitro).toFixed(2)) : 0;
@@ -5105,7 +5739,10 @@ async function confirmarAbastecimento() {
         posto: posto,
         precoLitro: precoLitro || undefined,
         custoTotal: custoTotal || undefined,
-        geo: posicao,
+        geo: geoSalvar,
+        // Nome digitado à mão com GPS longe: o aviso "Confirmar posto"
+        // continua valendo para ele poder corrigir a localização depois.
+        postoConfirmado: (posto && (escolhido || !_abastLongePosto)) ? true : undefined,
         snapshot: {
             fuelTrimSTFT: _snapVal('fuelTrimSTFT', 1),
             fuelTrimLTFT: _snapVal('fuelTrimLTFT', 1),
@@ -5122,6 +5759,16 @@ async function confirmarAbastecimento() {
 
     abastecimentos.push(abast);
     salvarAbastecimentos();
+    // Salvou pelo "Ajustar" da pendência do nível: limpa a pendência e o
+    // baseline passa a ser o nível detectado.
+    if (_abastPendenciaNivelId) {
+        const pendencia = lerPendenciaAbastecimento();
+        if (pendencia && pendencia.id === _abastPendenciaNivelId) {
+            limparPendenciaAbastecimento();
+            salvarBaselineNivel(pendencia.nivelDepois);
+        }
+        _abastPendenciaNivelId = null;
+    }
     if (typeof atualizarKmVeiculo === 'function') atualizarKmVeiculo(kmInput, 'abastecimento');
     fecharModalAbast();
     showToast(custoTotal > 0 ? `Abastecimento registrado: ${litros}L — R$ ${custoTotal.toFixed(2)}` : `Abastecimento registrado: ${litros}L`, "success");

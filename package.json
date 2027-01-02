@@ -5,7 +5,7 @@
   "description": "AutoGestão X — PWA de gestão do veículo e diagnóstico OBD2 (HTML/CSS/JS, sem build)",
   "scripts": {
     "check": "for f in *.js tests/*.js; do node --check \"$f\" || exit 1; done && echo 'Sintaxe OK'",
-    "test": "node --test tests/obd-core.test.js tests/extras-leva1.test.js tests/diag-leva2.test.js"
+    "test": "node --test tests/obd-core.test.js tests/extras-leva1.test.js tests/diag-leva2.test.js tests/postos-anp.test.js tests/nivel-tanque.test.js"
   },
   "dependencies": {
     "axios": "^1.7.0",

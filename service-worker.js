@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autogestaox-v76';
+const CACHE_NAME = 'autogestaox-v79';
 
 // Arquivos do próprio app. Todos os scripts carregados pelo index.html precisam
 // estar aqui, senão o PWA abre offline sem uma parte das funcionalidades.
@@ -150,4 +150,22 @@ self.addEventListener('fetch', (event) => {
     if (ehCdnEstatica) {
         event.respondWith(cachePrimeiro(event));
     }
+});
+
+// Toque na notificação "Parece que você abasteceu": foca a aba do app (e
+// avisa para abrir o modal de confirmação) ou abre o app já no modal.
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const destino = (event.notification.data && event.notification.data.url) || './?confirmar-abastecimento=1';
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((abas) => {
+            for (const aba of abas) {
+                if ('focus' in aba) {
+                    aba.postMessage({ tipo: 'confirmar-abastecimento' });
+                    return aba.focus();
+                }
+            }
+            return self.clients.openWindow(destino);
+        })
+    );
 });

@@ -1946,6 +1946,12 @@ function renderizarAbastecimentos() {
                                 <div style="font-size:11px; font-weight:700; color:#fff;">${dataFmt} — ${Number.isFinite(Number(a.litros)) ? Number(a.litros) : '?'}L${Number(a.precoLitro) > 0 ? ' — R$ ' + Number(a.precoLitro).toFixed(2).replace('.', ',') + '/L' : ''}${Number(a.custoTotal) > 0 ? ' (R$ ' + Number(a.custoTotal).toFixed(2).replace('.', ',') + ')' : ''}</div>
                                 <div style="font-size:11px; color:#94a3b8;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} KM${a.posto ? ' — ' + escapeHtml(a.posto) : ''}</div>
                                 ${kmLitroAbast ? `<div style="font-size:11px; color:var(--success);">${kmLitroAbast} km/L</div>` : ''}
+                                ${typeof abastecimentoPrecisaConfirmarPosto === 'function' && abastecimentoPrecisaConfirmarPosto(a) ? `
+                                <div style="font-size:11px; color:#fbbf24; margin-top:4px;">
+                                    <i class="fas fa-triangle-exclamation"></i> ${a.posto ? 'Localização longe de posto confirmado' : 'Posto não informado neste registro'}
+                                    <button onclick="promptEditarAbastecimento(${idx})" style="background:rgba(251,191,36,0.12); border:1px solid rgba(251,191,36,0.45); color:#fbbf24; border-radius:999px; padding:2px 10px; font-size:11px; font-weight:700; cursor:pointer; margin-left:6px;">Confirmar posto</button>
+                                    <a href="#" onclick="event.preventDefault(); ignorarConfirmacaoPosto(${idx})" style="color:#94a3b8; font-size:11px; margin-left:6px;">ignorar</a>
+                                </div>` : ''}
                             </div>
                             <div style="display:flex; gap:6px;">
                                 <button class="icon-btn" style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="promptEditarAbastecimento(${idx})" aria-label="Editar abastecimento"><i class="fas fa-pen"></i></button>
@@ -1992,27 +1998,215 @@ function renderizarAbastecimentos() {
     container.innerHTML = html;
 }
 
+// Edição do abastecimento com confirmação de posto/localização: nome com
+// sugestões (postos ANP/OSM confirmados perto do ponto registrado +
+// histórico) e escolha explícita da localização — coordenadas do posto
+// escolhido, manter a atual ou remover. Nada muda sem o toque dele.
+let _edicaoAbastSugestoes = [];
+let _edicaoAbastEscolhido = null;
+
+async function _sugestoesPostoEdicao(a) {
+    let base = Array.isArray(postosProximos) ? postosProximos : [];
+    const temGeo = a && a.geo && _coordValida(a.geo.lat);
+    // Postos carregados são de outra área (ou nenhum carregado): busca
+    // OSM + ANP em volta do ponto registrado para sugerir os de lá.
+    if (temGeo) {
+        const menor = distanciaPostoConfirmadoMaisPerto(a.geo.lat, a.geo.lng, base);
+        if (menor === null || menor > ABAST_CONFIRMAR_AREA_M) {
+            try {
+                const [osm, anp] = await Promise.all([
+                    buscarPostosOverpass(Number(a.geo.lat), Number(a.geo.lng), 5000).catch(() => null),
+                    obterPostosANPArea(Number(a.geo.lat), Number(a.geo.lng))
+                ]);
+                if (Array.isArray(osm)) {
+                    base = cruzarPostosANP(osm, anp, Number(a.geo.lat), Number(a.geo.lng), 5000);
+                }
+            } catch (e) { /* sem rede: ficam as sugestões já carregadas */ }
+        }
+        return postosPertoDoPonto(a.geo.lat, a.geo.lng, base).slice(0, 8);
+    }
+    return [...base]
+        .filter(p => p && p.nome)
+        .sort((x, y) => ((y.anpConfirmado === true) - (x.anpConfirmado === true)) || ((x.dist || 0) - (y.dist || 0)))
+        .slice(0, 8);
+}
+
 function promptEditarAbastecimento(index) {
     const a = abastecimentos[index];
     if (!a) return;
-    abrirFormularioModal({
-        titulo: 'Editar abastecimento',
-        campos: [
-            { id: 'posto', rotulo: 'Nome do posto', valor: a.posto || '' },
-            { id: 'litros', rotulo: 'Litros abastecidos', valor: a.litros || '', tipo: 'numero' },
-            { id: 'preco', rotulo: 'Preço por litro (R$)', valor: a.precoLitro || '', tipo: 'numero' }
-        ],
-        aoSalvar: (v) => {
-            editarAbastecimento(index, String(v.litros).replace(',', '.'), v.posto);
-            const preco = parseMoedaBR(v.preco);
-            if (preco > 0 && abastecimentos[index]) {
-                abastecimentos[index].precoLitro = preco;
-                abastecimentos[index].custoTotal = parseFloat((abastecimentos[index].litros * preco).toFixed(2));
-                salvarAbastecimentos();
+    document.getElementById('modal-editar-abast')?.remove();
+    _edicaoAbastSugestoes = [];
+    _edicaoAbastEscolhido = null;
+    const temGeo = !!(a.geo && _coordValida(a.geo.lat));
+    const historico = [...new Set(abastecimentos.filter(x => x.posto).map(x => x.posto))].sort();
+    const dataFmt = a.data ? new Date(a.data).toLocaleDateString('pt-BR') : '';
+
+    const modal = document.createElement('div');
+    modal.className = 'modal-overlay';
+    modal.id = 'modal-editar-abast';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Editar abastecimento');
+    modal.innerHTML = `
+        <div class="modal-content glass-card" style="max-width:440px; max-height:88vh; overflow-y:auto; padding:20px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <h4 style="margin:0; color:var(--accent);">Editar abastecimento</h4>
+                <button class="icon-btn" onclick="document.getElementById('modal-editar-abast').remove()" style="background:none; border:none; color:#94a3b8; font-size:1.2rem; cursor:pointer;" aria-label="Fechar edição">✕</button>
+            </div>
+            <div style="font-size:11px; color:#94a3b8; margin-bottom:14px;">${dataFmt}${Number.isFinite(Number(a.km)) ? ' — ' + Number(a.km).toLocaleString('pt-BR') + ' km' : ''}${temGeo && !a.posto ? ' — registrado sem nome de posto' : ''}</div>
+
+            <div style="margin-bottom:12px;">
+                <label for="edicao-abast-posto" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Posto</label>
+                <input type="text" id="edicao-abast-posto" placeholder="Nome do posto" value="${escapeHtml(a.posto || '')}"
+                    list="edicao-abast-postos-list" autocomplete="off"
+                    style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                <datalist id="edicao-abast-postos-list">
+                    ${historico.map(n => `<option value="${escapeHtml(n)}">`).join('')}
+                </datalist>
+            </div>
+
+            <div style="margin-bottom:12px;">
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Postos confirmados ${temGeo ? 'perto do ponto registrado' : 'por perto'}</label>
+                <div id="edicao-abast-sugestoes" style="max-height:180px; overflow-y:auto; margin-top:4px;">
+                    <div style="font-size:11px; color:#94a3b8; padding:8px;"><i class="fas fa-spinner fa-spin"></i> Buscando postos...</div>
+                </div>
+            </div>
+
+            <div style="margin-bottom:12px;">
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Localização deste registro</label>
+                <label style="display:flex; gap:8px; align-items:flex-start; font-size:12px; color:#e2e8f0; margin-top:8px; cursor:pointer;">
+                    <input type="radio" name="edicao-abast-geo" value="posto" id="edicao-abast-geo-posto" disabled style="margin-top:2px;">
+                    <span>Usar a localização do posto escolhido<span id="edicao-abast-geo-posto-nome" style="color:#94a3b8;"> (escolha um posto da lista acima)</span></span>
+                </label>
+                <label style="display:flex; gap:8px; align-items:flex-start; font-size:12px; color:#e2e8f0; margin-top:8px; cursor:pointer;">
+                    <input type="radio" name="edicao-abast-geo" value="manter" checked style="margin-top:2px;">
+                    <span>${temGeo ? `Manter a localização atual (${Number(a.geo.lat).toFixed(5)}, ${Number(a.geo.lng).toFixed(5)})` : 'Manter sem localização'}</span>
+                </label>
+                ${temGeo ? `<label style="display:flex; gap:8px; align-items:flex-start; font-size:12px; color:#e2e8f0; margin-top:8px; cursor:pointer;">
+                    <input type="radio" name="edicao-abast-geo" value="remover" style="margin-top:2px;">
+                    <span>Remover a localização</span>
+                </label>` : ''}
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px;">
+                <div>
+                    <label for="edicao-abast-litros" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Litros</label>
+                    <input type="text" inputmode="decimal" id="edicao-abast-litros" value="${escapeHtml(a.litros ?? '')}"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+                <div>
+                    <label for="edicao-abast-preco" style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Preço/L (R$)</label>
+                    <input type="text" inputmode="decimal" id="edicao-abast-preco" value="${escapeHtml(a.precoLitro ?? '')}"
+                        style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
+                </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button class="btn-main" onclick="document.getElementById('modal-editar-abast').remove()" style="background:rgba(255,255,255,0.05); color:#94a3b8; border:1px solid rgba(255,255,255,0.1); padding:10px;">Cancelar</button>
+                <button class="btn-main" onclick="_salvarEdicaoAbastecimento(${index})" style="padding:10px;">Salvar</button>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+
+    const inputPosto = document.getElementById('edicao-abast-posto');
+    inputPosto.addEventListener('input', () => {
+        // Digitou outro nome: a escolha da lista deixa de valer.
+        if (_edicaoAbastEscolhido && inputPosto.value.trim() !== _edicaoAbastEscolhido.nome) {
+            _edicaoAbastEscolhido = null;
+            const radioPosto = document.getElementById('edicao-abast-geo-posto');
+            if (radioPosto) {
+                radioPosto.disabled = true;
+                if (radioPosto.checked) {
+                    const manter = modal.querySelector('input[name="edicao-abast-geo"][value="manter"]');
+                    if (manter) manter.checked = true;
+                }
             }
-            renderizarAbastecimentos();
+            const rotulo = document.getElementById('edicao-abast-geo-posto-nome');
+            if (rotulo) rotulo.textContent = ' (escolha um posto da lista acima)';
         }
     });
+
+    _sugestoesPostoEdicao(a).then(sugestoes => {
+        _edicaoAbastSugestoes = sugestoes;
+        const caixa = document.getElementById('edicao-abast-sugestoes');
+        if (!caixa) return; // modal já fechado
+        const datalist = document.getElementById('edicao-abast-postos-list');
+        if (datalist) {
+            const nomes = [...new Set([...historico, ...sugestoes.map(s => s.nome)])];
+            datalist.innerHTML = nomes.map(n => `<option value="${escapeHtml(n)}">`).join('');
+        }
+        if (!sugestoes.length) {
+            caixa.innerHTML = '<div style="font-size:11px; color:#94a3b8; padding:8px;">Nenhum posto confirmado encontrado por perto. Você pode digitar o nome acima.</div>';
+            return;
+        }
+        caixa.innerHTML = sugestoes.map((s, i) => `
+            <div onclick="_selecionarSugestaoEdicao(${i})" data-sugestao="${i}"
+                style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.05);">
+                <div style="min-width:0;">
+                    <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(s.nome)}${seloANPHtml(s, false)}</div>
+                    ${badgeBandeiraHtml(s.marca, true)}
+                    ${s.endereco ? `<div style="font-size:10px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(s.endereco)}</div>` : ''}
+                </div>
+                ${Number.isFinite(s.distPonto) ? `<div style="font-size:11px; color:var(--accent); white-space:nowrap;">${formatarDistancia(s.distPonto)}</div>` : ''}
+            </div>`).join('');
+    }).catch(() => {
+        const caixa = document.getElementById('edicao-abast-sugestoes');
+        if (caixa) caixa.innerHTML = '<div style="font-size:11px; color:#94a3b8; padding:8px;">Não consegui buscar postos agora. Você pode digitar o nome acima.</div>';
+    });
+}
+
+function _selecionarSugestaoEdicao(i) {
+    const s = _edicaoAbastSugestoes[i];
+    if (!s) return;
+    _edicaoAbastEscolhido = s;
+    const inputPosto = document.getElementById('edicao-abast-posto');
+    if (inputPosto) inputPosto.value = s.nome;
+    document.querySelectorAll('#edicao-abast-sugestoes [data-sugestao]').forEach(el => {
+        el.style.borderColor = Number(el.getAttribute('data-sugestao')) === i
+            ? 'rgba(0,242,255,0.6)' : 'rgba(255,255,255,0.05)';
+    });
+    const radioPosto = document.getElementById('edicao-abast-geo-posto');
+    if (radioPosto && _coordValida(s.lat) && _coordValida(s.lng)) {
+        radioPosto.disabled = false;
+        radioPosto.checked = true;
+        const rotulo = document.getElementById('edicao-abast-geo-posto-nome');
+        if (rotulo) rotulo.textContent = ` (${s.nome})`;
+    }
+}
+
+function _salvarEdicaoAbastecimento(index) {
+    const a = abastecimentos[index];
+    if (!a) return;
+    const posto = (document.getElementById('edicao-abast-posto')?.value || '').trim();
+    const geoOpcao = document.querySelector('input[name="edicao-abast-geo"]:checked')?.value || 'manter';
+    // Escolhido na lista, ou nome digitado que bate com uma sugestão.
+    const escolhido = (_edicaoAbastEscolhido && _edicaoAbastEscolhido.nome === posto)
+        ? _edicaoAbastEscolhido
+        : _edicaoAbastSugestoes.find(s => s.nome === posto) || null;
+    const novo = montarEdicaoAbastecimento(a, { posto, geoOpcao, postoEscolhido: escolhido });
+    const litros = parseFloat(String(document.getElementById('edicao-abast-litros')?.value || '').replace(',', '.'));
+    if (Number.isFinite(litros) && litros > 0) novo.litros = litros;
+    const preco = parseMoedaBR(document.getElementById('edicao-abast-preco')?.value);
+    if (preco > 0) {
+        novo.precoLitro = preco;
+        novo.custoTotal = parseFloat((Number(novo.litros || 0) * preco).toFixed(2));
+    }
+    abastecimentos[index] = novo;
+    salvarAbastecimentos();
+    document.getElementById('modal-editar-abast')?.remove();
+    renderizarAbastecimentos();
+    if (typeof mapa !== 'undefined' && mapa) renderizarMapaAbastecimentos(true);
+    showToast('Abastecimento atualizado.', 'success');
+}
+
+// "Ignorar" do aviso: ele viu e decidiu deixar como está.
+function ignorarConfirmacaoPosto(index) {
+    const a = abastecimentos[index];
+    if (!a) return;
+    a.postoConfirmadoIgnorado = true;
+    salvarAbastecimentos();
+    renderizarAbastecimentos();
+    if (typeof mapa !== 'undefined' && mapa) renderizarMapaAbastecimentos(true);
 }
 
 function renderizarAlertasManutencao() {
@@ -3960,7 +4154,10 @@ function inicializarMapa() {
     renderizarMapaAbastecimentos();
 }
 
-function renderizarMapaAbastecimentos() {
+// `semEnquadrar`: redesenha só os marcadores/popups (ex.: depois que os
+// postos próximos carregam e um "Posto não informado" ganha nome), sem
+// roubar o zoom que o usuário está vendo.
+function renderizarMapaAbastecimentos(semEnquadrar) {
     if (!mapa) return;
 
     mapaMarkers.forEach(m => mapa.removeLayer(m));
@@ -3980,7 +4177,12 @@ function renderizarMapaAbastecimentos() {
 
     const bounds = [];
     comGeo.forEach((a, i) => {
-        const cor = a.posto ? 'var(--accent)' : '#ff9800';
+        // Sem nome registrado: se um posto confirmado (ANP/OSM) estiver a
+        // até 300 m do ponto, o popup usa o nome dele em vez de
+        // "Posto não informado" (o registro do usuário não é alterado).
+        const nomeResolvido = a.posto || (typeof nomePostoConfirmadoPerto === 'function'
+            ? nomePostoConfirmadoPerto(a.geo.lat, a.geo.lng) : '');
+        const cor = nomeResolvido ? 'var(--accent)' : '#ff9800';
         const icon = L.divIcon({
             className: '',
             html: `<div style="background:${cor}; width:24px; height:24px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.3);">
@@ -3994,7 +4196,9 @@ function renderizarMapaAbastecimentos() {
         const data = new Date(a.data).toLocaleDateString('pt-BR');
         const popup = `
             <div style="font-family:sans-serif; min-width:150px;">
-                <div style="font-weight:700; font-size:13px; margin-bottom:4px;">${escapeHtml(a.posto) || 'Posto não informado'}</div>
+                <div style="font-weight:700; font-size:13px; margin-bottom:4px;">${escapeHtml(nomeResolvido) || 'Posto não informado'}</div>
+                ${!a.posto && nomeResolvido ? '<div style="font-size:10px; color:#595959;">Posto identificado pelo mapa/registro ANP perto deste ponto.</div>' : ''}
+                ${typeof abastecimentoPrecisaConfirmarPosto === 'function' && abastecimentoPrecisaConfirmarPosto(a) ? `<div style="margin-top:6px;"><button onclick="promptEditarAbastecimento(${(typeof abastecimentos !== 'undefined' ? abastecimentos.indexOf(a) : -1)})" style="background:#fff7e0; border:1px solid #d97706; color:#92400e; border-radius:999px; padding:3px 12px; font-size:11px; font-weight:700; cursor:pointer;">Confirmar posto</button></div>` : ''}
                 <div style="font-size:11px; color:#595959;">${data} — ${Number.isFinite(Number(a.litros)) ? Number(a.litros) : '--'}L</div>
                 ${Number(a.custoTotal) > 0 ? `<div style="font-size:11px; color:#595959;">R$ ${Number(a.custoTotal).toFixed(2).replace('.', ',')}</div>` : ''}
                 <div style="font-size:10px; color:#595959; margin-top:4px;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} km</div>
@@ -4004,7 +4208,7 @@ function renderizarMapaAbastecimentos() {
         bounds.push([a.geo.lat, a.geo.lng]);
     });
 
-    if (bounds.length > 0) {
+    if (bounds.length > 0 && !semEnquadrar) {
         mapa.fitBounds(bounds, { padding: [40, 40] });
     }
 
@@ -4261,7 +4465,21 @@ async function carregarPrecosANP() {
     }
     return precosANP;
 }
-async function identificarMunicipioANP(lat, lng) {
+// Identifica município/estado/UF do ponto (Nominatim reverso). Devolve o
+// resultado fresco desta consulta (ou null se falhar) — quem cruza postos
+// com a ANP não pode usar município velho de outra área. O global
+// municipioAtualANP (preços de referência) só é atualizado em caso de
+// sucesso, mantendo o último conhecido como fallback. Chamadas para a
+// mesma área (~1 km) compartilham a mesma consulta.
+let _identMunicipioCache = null; // { chave, promessa }
+function identificarMunicipioANP(lat, lng) {
+    const chave = `${Number(lat).toFixed(2)},${Number(lng).toFixed(2)}`;
+    if (_identMunicipioCache && _identMunicipioCache.chave === chave) return _identMunicipioCache.promessa;
+    const promessa = _identificarMunicipioANP(lat, lng);
+    _identMunicipioCache = { chave, promessa };
+    return promessa;
+}
+async function _identificarMunicipioANP(lat, lng) {
     try {
         const resp = await fetchComTimeout(
             `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=10&addressdetails=1`,
@@ -4271,11 +4489,16 @@ async function identificarMunicipioANP(lat, lng) {
         const a = geo.address || {};
         const municipio = a.city || a.town || a.village || a.municipality || '';
         const estado = a.state || '';
-        if (municipio && estado) {
-            municipioAtualANP = { estado: _normANP(estado), municipio: _normANP(municipio) };
-        }
-    } catch (e) {}
-    return municipioAtualANP;
+        if (!municipio || !estado) return null;
+        const iso = String(a['ISO3166-2-lvl4'] || ''); // ex.: "BR-SP"
+        const uf = (/^BR-([A-Z]{2})$/.test(iso) ? iso.slice(3) : null) ||
+            (typeof UF_POR_ESTADO !== 'undefined' ? UF_POR_ESTADO[_normANP(estado)] : null) || null;
+        const local = { estado: _normANP(estado), municipio: _normANP(municipio), uf };
+        municipioAtualANP = local;
+        return local;
+    } catch (e) {
+        return null;
+    }
 }
 // Referência mais específica disponível: município -> estado -> Brasil.
 function referenciaPrecosANP() {
@@ -4428,7 +4651,7 @@ function registrarPrecoPostoRapido(indice) {
         return;
     }
     const refANP = (typeof precoReferenciaAtualANP === 'function') ? precoReferenciaAtualANP() : null;
-    registrarAbastecimentoManual({ posto: p.nome || '', bandeira: p.marca || '', indice, preco: refANP ? refANP.media : null });
+    registrarAbastecimentoManual({ posto: p.nome || '', bandeira: p.marca || '', indice, preco: refANP ? refANP.media : null, geoPosto: { nome: p.nome || '', lat: p.lat, lng: p.lng } });
 }
 
 function chaveCachePostos(lat, lng, raio) {
@@ -4477,6 +4700,339 @@ async function buscarPostosOverpass(lat, lng, raio) {
     throw ultimoErro || new Error('Overpass indisponivel');
 }
 
+// ==========================================
+// REGISTRO DE REVENDEDORES DA ANP (cruzamento com o OSM)
+// ==========================================
+// A ANP mantém o registro oficial dos postos autorizados por município
+// (revendedoresapi.anp.gov.br). A API não manda CORS, então a consulta passa
+// pelo proxy do coletor (coletor/worker.js, GET /postos-anp), que devolve
+// nome, bandeira (distribuidora), endereço, coordenadas quando existem e
+// produtos. Regra de exibição combinada com o usuário:
+//  - posto do OSM confirmado na ANP ganha selo "✓ ANP" (e bandeira/endereço
+//    da ANP quando faltam no mapa);
+//  - posto da ANP com coordenadas que não está no OSM entra na lista/mapa;
+//  - ponto genérico do OSM ("Posto" seco, sem nome/marca/endereço) e sem
+//    confirmação na ANP NÃO é exibido — é o "não informado" que ele viu;
+//  - posto com nome no OSM mas sem confirmação fica no fim da lista com
+//    selo "não confirmado na ANP": ~1/3 dos postos da base da ANP não tem
+//    coordenadas, então sumir com posto real seria pior que sinalizar;
+//  - se a consulta à ANP falhar (offline/proxy fora), nada é escondido nem
+//    selado: vale a lista do OSM como antes.
+const POSTOS_ANP_ENDPOINT = 'https://autogestaox-telemetria.welberty-virissimo.workers.dev/postos-anp';
+const POSTOS_ANP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const POSTOS_ANP_DIST_MATCH_M = 300;
+
+// Coordenada utilizável (Number(null) é 0 e passaria como "válida").
+function _coordValida(v) {
+    return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+}
+
+// Nome do estado (como o Nominatim devolve) -> UF, para a consulta à ANP.
+const UF_POR_ESTADO = {
+    'ACRE': 'AC', 'ALAGOAS': 'AL', 'AMAPA': 'AP', 'AMAZONAS': 'AM', 'BAHIA': 'BA',
+    'CEARA': 'CE', 'DISTRITO FEDERAL': 'DF', 'ESPIRITO SANTO': 'ES', 'GOIAS': 'GO',
+    'MARANHAO': 'MA', 'MATO GROSSO': 'MT', 'MATO GROSSO DO SUL': 'MS',
+    'MINAS GERAIS': 'MG', 'PARA': 'PA', 'PARAIBA': 'PB', 'PARANA': 'PR',
+    'PERNAMBUCO': 'PE', 'PIAUI': 'PI', 'RIO DE JANEIRO': 'RJ',
+    'RIO GRANDE DO NORTE': 'RN', 'RIO GRANDE DO SUL': 'RS', 'RONDONIA': 'RO',
+    'RORAIMA': 'RR', 'SANTA CATARINA': 'SC', 'SAO PAULO': 'SP', 'SERGIPE': 'SE',
+    'TOCANTINS': 'TO'
+};
+
+// A ANP registra a distribuidora, não a bandeira da testeira: Vibra é a
+// antiga BR Distribuidora (postos Petrobras/BR) e a Raízen opera a bandeira
+// Shell no Brasil. "Bandeira branca" = sem bandeira.
+function bandeiraANPExibicao(distribuidora) {
+    const d = _normANP(distribuidora);
+    if (!d || d === 'BANDEIRA BRANCA') return '';
+    if (d === 'VIBRA') return 'Petrobras/BR';
+    if (d === 'RAIZEN') return 'Shell';
+    if (d === 'IPIRANGA') return 'Ipiranga';
+    if (d === 'ALE') return 'Ale';
+    return d.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+
+// Palavras que não identificam um posto específico (bandeira, tipo de via).
+const _TOKENS_GENERICOS_POSTO = new Set([
+    'ipiranga', 'shell', 'petrobras', 'vibra', 'raizen', 'ale', 'texaco',
+    'esso', 'gulf', 'total', 'mobil', 'bandeira', 'branca', 'rua', 'avenida',
+    'av', 'rodovia', 'estrada', 'travessa', 'alameda', 'praca', 'largo',
+    'marginal', 'via', 'km', 'sn'
+]);
+function _tokensEspecificosPosto(texto) {
+    return new Set(_normPostoNome(texto).split(' ')
+        .filter(t => t.length >= 3 && !_TOKENS_GENERICOS_POSTO.has(t) && !/^\d+$/.test(t)));
+}
+
+// Nome do OSM compatível com a razão social ou o endereço da ANP.
+// Bandeira sozinha nunca confirma (todo posto Ipiranga é "Ipiranga").
+function _nomeCompativelANP(postoOSM, postoANP) {
+    const tokensOSM = _tokensEspecificosPosto(postoOSM && postoOSM.nome);
+    if (!tokensOSM.size) return false;
+    const tokensRazao = _tokensEspecificosPosto(postoANP && postoANP.nome);
+    const comuns = [...tokensOSM].filter(t => tokensRazao.has(t));
+    if (comuns.length >= 2) return true;
+    if (comuns.length === 1 && comuns[0].length >= 5 &&
+        (tokensOSM.size === 1 || tokensRazao.size <= 2)) return true;
+    // Nome do mapa tirado da rua ("Posto Schincariol" na Rod. Schincariol):
+    // todos os tokens específicos do nome aparecem no endereço da ANP.
+    const tokensEndereco = _tokensEspecificosPosto(postoANP && postoANP.endereco);
+    if (tokensEndereco.size && [...tokensOSM].every(t => tokensEndereco.has(t)) &&
+        [...tokensOSM].some(t => t.length >= 5)) return true;
+    return false;
+}
+
+// Mesmo número + mesma rua nos dois endereços é confirmação forte, mesmo
+// quando o nome do mapa não bate com a razão social.
+function _enderecoCompativelANP(postoOSM, postoANP) {
+    const endOSM = String((postoOSM && postoOSM.endereco) || '');
+    const endANP = String((postoANP && postoANP.endereco) || '');
+    const numOSM = (endOSM.match(/\d{1,6}/) || [])[0];
+    const numANP = (endANP.match(/\d{1,6}/) || [])[0];
+    if (!numOSM || numOSM !== numANP || Number(numOSM) === 0) return false;
+    const tokensOSM = _tokensEspecificosPosto(endOSM);
+    const tokensANP = _tokensEspecificosPosto(endANP);
+    return [...tokensOSM].some(t => t.length >= 4 && tokensANP.has(t));
+}
+
+function _postoGenericoOSM(p) {
+    return !_normPostoNome(p && p.nome) && !(p && p.marca) && !(p && p.endereco);
+}
+
+// Cruza a lista do OSM com o registro da ANP do município.
+// `postosANP === null` = consulta falhou: devolve a lista como veio, sem
+// selos e sem esconder nada. Array (mesmo vazio) = a ANP respondeu e a
+// regra de exibição vale.
+function cruzarPostosANP(postosOSM, postosANP, origemLat, origemLng, raio) {
+    const listaOSM = Array.isArray(postosOSM) ? postosOSM : [];
+    if (!Array.isArray(postosANP)) return listaOSM;
+
+    const anp = postosANP.filter(a => a && a.nome);
+    const parOSM = new Map(); // índice OSM -> índice ANP
+    const anpUsado = new Set();
+
+    // 1) Match por distância (<= 300 m), do par mais perto para o mais longe,
+    //    para um posto da ANP não confirmar dois pontos do mapa.
+    const pares = [];
+    listaOSM.forEach((p, i) => {
+        anp.forEach((a, j) => {
+            if (a.lat == null || a.lng == null) return;
+            const d = distanciaMetros(p.lat, p.lng, a.lat, a.lng);
+            if (d <= POSTOS_ANP_DIST_MATCH_M) pares.push({ i, j, d });
+        });
+    });
+    pares.sort((x, y) => x.d - y.d);
+    for (const par of pares) {
+        if (parOSM.has(par.i) || anpUsado.has(par.j)) continue;
+        parOSM.set(par.i, par.j);
+        anpUsado.add(par.j);
+    }
+    // 2) Match por nome/endereço para quem sobrou — é o caminho dos postos
+    //    da ANP sem coordenadas na base.
+    listaOSM.forEach((p, i) => {
+        if (parOSM.has(i)) return;
+        const j = anp.findIndex((a, idx) => !anpUsado.has(idx) &&
+            (_nomeCompativelANP(p, a) || _enderecoCompativelANP(p, a)));
+        if (j >= 0) { parOSM.set(i, j); anpUsado.add(j); }
+    });
+
+    const confirmados = [];
+    const naoConfirmados = [];
+    listaOSM.forEach((p, i) => {
+        if (parOSM.has(i)) {
+            const a = anp[parOSM.get(i)];
+            const q = {
+                ...p, anpConfirmado: true, fonte: 'osm',
+                produtos: Array.isArray(a.produtos) ? a.produtos : [],
+                anpNome: a.nome, anpBandeira: a.bandeira || ''
+            };
+            if (!q.marca) q.marca = bandeiraANPExibicao(a.bandeira);
+            q.bandeira = q.marca;
+            if (!q.endereco) q.endereco = a.endereco || '';
+            if (!_normPostoNome(q.nome)) q.nome = a.nome;
+            confirmados.push(q);
+        } else if (_postoGenericoOSM(p)) {
+            // "Posto" seco sem registro na ANP: não mostrar (pedido do usuário).
+        } else {
+            naoConfirmados.push({ ...p, anpConfirmado: false, fonte: 'osm' });
+        }
+    });
+
+    // 3) Posto registrado na ANP, com coordenadas, que o OSM não tem: entra
+    //    na lista/mapa se estiver dentro do raio buscado.
+    anp.forEach((a, j) => {
+        if (anpUsado.has(j) || a.lat == null || a.lng == null) return;
+        const dist = distanciaMetros(origemLat, origemLng, a.lat, a.lng);
+        if (Number.isFinite(raio) && dist > raio) return;
+        const marca = bandeiraANPExibicao(a.bandeira);
+        confirmados.push({
+            id: `anp:${a.nome}|${a.lat},${a.lng}`,
+            lat: a.lat, lng: a.lng,
+            nome: a.nome, marca, bandeira: marca,
+            endereco: a.endereco || '', horario: '', telefone: '', site: '',
+            dist, anpConfirmado: true, fonte: 'anp',
+            produtos: Array.isArray(a.produtos) ? a.produtos : [],
+            anpNome: a.nome, anpBandeira: a.bandeira || ''
+        });
+    });
+
+    confirmados.sort((x, y) => x.dist - y.dist);
+    naoConfirmados.sort((x, y) => x.dist - y.dist);
+    return confirmados.concat(naoConfirmados);
+}
+
+// Consulta o proxy da ANP (cache local de 24 h). Devolve a lista de postos
+// do município, ou null se a consulta falhar — null e [] são diferentes:
+// [] significa "a ANP respondeu e não há registro", null é "não deu para
+// saber" e não pode esconder posto nenhum.
+async function buscarPostosANP(municipio, uf) {
+    if (!municipio || !uf) return null;
+    const chave = `geox_postos_anp_${uf}_${_normANP(municipio)}`;
+    const emCache = cacheGet(chave, POSTOS_ANP_CACHE_TTL_MS);
+    if (Array.isArray(emCache)) return emCache;
+    try {
+        const resp = await fetchComTimeout(
+            `${POSTOS_ANP_ENDPOINT}?municipio=${encodeURIComponent(municipio)}&uf=${encodeURIComponent(uf)}`,
+            { headers: { 'Accept': 'application/json' } }, 10000);
+        if (!resp.ok) return null;
+        const dados = await resp.json();
+        if (!dados || !Array.isArray(dados.postos)) return null;
+        const lista = dados.postos.filter(p => p && p.nome).map(p => ({
+            nome: String(p.nome),
+            bandeira: String(p.bandeira || ''),
+            endereco: String(p.endereco || ''),
+            lat: Number.isFinite(Number(p.lat)) && p.lat !== null ? Number(p.lat) : null,
+            lng: Number.isFinite(Number(p.lng)) && p.lng !== null ? Number(p.lng) : null,
+            produtos: Array.isArray(p.produtos) ? p.produtos.map(String) : []
+        }));
+        cacheSet(chave, lista);
+        return lista;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Município/UF da área (Nominatim reverso, o mesmo dos preços ANP) ->
+// registro de revendedores. Nunca rejeita: falha vira null.
+async function obterPostosANPArea(lat, lng) {
+    try {
+        const local = await identificarMunicipioANP(lat, lng);
+        if (!local || !local.municipio || !local.uf) return null;
+        return await buscarPostosANP(local.municipio, local.uf);
+    } catch (e) {
+        return null;
+    }
+}
+
+// Nome do posto confirmado mais perto de um ponto (<= 300 m), para o popup
+// do abastecimento sem nome. Sem posto confirmado perto, devolve ''.
+function nomePostoConfirmadoPerto(lat, lng) {
+    if (!_coordValida(lat) || !_coordValida(lng)) return '';
+    let melhor = null;
+    (Array.isArray(postosProximos) ? postosProximos : []).forEach(p => {
+        if (!p || p.anpConfirmado !== true || !p.nome) return;
+        const d = distanciaMetros(Number(lat), Number(lng), p.lat, p.lng);
+        if (d <= POSTOS_ANP_DIST_MATCH_M && (!melhor || d < melhor.d)) melhor = { nome: p.nome, d };
+    });
+    return melhor ? melhor.nome : '';
+}
+
+// ==========================================
+// CONFIRMAR POSTO DO ABASTECIMENTO
+// ==========================================
+// Registro feito fora do posto (GPS capturado em casa, por exemplo) fica
+// sem nome ou com o ponto longe de qualquer posto confirmado. O app nunca
+// corrige sozinho: sinaliza "Confirmar posto" e quem escolhe é o usuário,
+// na edição (nome + localização do posto escolhido, manter a atual ou
+// remover a localização).
+const ABAST_CONFIRMAR_DIST_M = 500;
+// Acima disso, os postos carregados são de outra área: não dá para julgar
+// se o ponto está "longe de posto confirmado".
+const ABAST_CONFIRMAR_AREA_M = 15000;
+
+// Postos (confirmados primeiro) ordenados pela distância até um ponto.
+function postosPertoDoPonto(lat, lng, lista) {
+    const base = Array.isArray(lista) ? lista : (Array.isArray(postosProximos) ? postosProximos : []);
+    return base
+        .filter(p => p && p.nome && _coordValida(p.lat) && _coordValida(p.lng))
+        .map(p => ({ ...p, distPonto: distanciaMetros(Number(lat), Number(lng), Number(p.lat), Number(p.lng)) }))
+        .sort((a, b) => ((b.anpConfirmado === true) - (a.anpConfirmado === true)) || (a.distPonto - b.distPonto));
+}
+
+function distanciaPostoConfirmadoMaisPerto(lat, lng, lista) {
+    const base = Array.isArray(lista) ? lista : (Array.isArray(postosProximos) ? postosProximos : []);
+    let menor = null;
+    base.forEach(p => {
+        if (!p || p.anpConfirmado !== true) return;
+        const d = distanciaMetros(Number(lat), Number(lng), p.lat, p.lng);
+        if (menor === null || d < menor) menor = d;
+    });
+    return menor;
+}
+
+// Precisa confirmar? Com geo e sem nome: sempre (dá para escolher/digitar).
+// Com nome: só quando há posto confirmado carregado na mesma área e o
+// ponto está a mais de 500 m de todos eles — sinal de GPS capturado fora
+// do posto. Registro já revisado/ignorado pelo usuário não volta a avisar.
+function abastecimentoPrecisaConfirmarPosto(a, lista) {
+    if (!a || !a.geo || !_coordValida(a.geo.lat) || !_coordValida(a.geo.lng)) return false;
+    if (a.postoConfirmado || a.postoConfirmadoIgnorado) return false;
+    if (!String(a.posto || '').trim()) return true;
+    const menor = distanciaPostoConfirmadoMaisPerto(a.geo.lat, a.geo.lng, lista);
+    return menor !== null && menor > ABAST_CONFIRMAR_DIST_M && menor <= ABAST_CONFIRMAR_AREA_M;
+}
+
+// Aplica a edição escolhida pelo usuário sem perder os demais campos.
+// geoOpcao: 'posto' (coordenadas do posto escolhido), 'manter' (geo atual)
+// ou 'remover' (geo = null). Escolher 'posto' sem coordenadas válidas
+// mantém a localização atual em vez de inventar uma.
+function montarEdicaoAbastecimento(registro, edicao) {
+    const e = edicao || {};
+    const novo = { ...(registro || {}) };
+    if (e.posto !== undefined) novo.posto = String(e.posto || '').trim();
+    if (e.geoOpcao === 'remover') {
+        novo.geo = null;
+    } else if (e.geoOpcao === 'posto' && e.postoEscolhido &&
+        _coordValida(e.postoEscolhido.lat) && _coordValida(e.postoEscolhido.lng)) {
+        novo.geo = {
+            lat: parseFloat(Number(e.postoEscolhido.lat).toFixed(6)),
+            lng: parseFloat(Number(e.postoEscolhido.lng).toFixed(6))
+        };
+    }
+    // Ele revisou nome/localização nesta tela: não avisar de novo.
+    if (novo.posto) { novo.postoConfirmado = true; delete novo.postoConfirmadoIgnorado; }
+    return novo;
+}
+
+// No registro novo: o GPS está longe de posto confirmado? Se a ANP não
+// respondeu, a proximidade de um posto do OSM serve de referência — sem
+// isso, toda falha da ANP viraria pergunta mesmo abastecendo no posto.
+function avaliarLocalAbastecimento(posicao, listaCruzada, anpRespondeu) {
+    if (!posicao || !_coordValida(posicao.lat)) return { longe: false, menorConfirmado: null };
+    const menorConfirmado = distanciaPostoConfirmadoMaisPerto(posicao.lat, posicao.lng, listaCruzada);
+    if (menorConfirmado !== null && menorConfirmado <= ABAST_CONFIRMAR_DIST_M) {
+        return { longe: false, menorConfirmado };
+    }
+    if (anpRespondeu) return { longe: true, menorConfirmado };
+    let menorQualquer = null;
+    (Array.isArray(listaCruzada) ? listaCruzada : []).forEach(p => {
+        if (!p || !_coordValida(p.lat)) return;
+        const d = distanciaMetros(Number(posicao.lat), Number(posicao.lng), p.lat, p.lng);
+        if (menorQualquer === null || d < menorQualquer) menorQualquer = d;
+    });
+    return { longe: menorQualquer === null || menorQualquer > ABAST_CONFIRMAR_DIST_M, menorConfirmado, anpFora: true };
+}
+
+// Selo de confirmação na ANP (lista e popup). Sem cruzamento (consulta
+// falhou), anpConfirmado é undefined e nenhum selo aparece.
+function seloANPHtml(p, escuro) {
+    if (!p || p.anpConfirmado === undefined) return '';
+    if (p.anpConfirmado) {
+        return `<span title="Posto confirmado no registro de revendedores da ANP" style="display:inline-flex; align-items:center; gap:3px; font-size:10px; font-weight:800; color:${escuro ? '#166534' : '#86efac'}; border:1px solid ${escuro ? 'rgba(22,101,52,0.45)' : 'rgba(134,239,172,0.45)'}; border-radius:999px; padding:1px 7px; margin-left:6px; vertical-align:middle; white-space:nowrap;">✓ ANP</span>`;
+    }
+    return `<span title="Não foi localizado no registro de revendedores da ANP deste município" style="display:inline-flex; align-items:center; font-size:10px; font-weight:600; color:${escuro ? '#737373' : '#94a3b8'}; border:1px solid ${escuro ? 'rgba(0,0,0,0.18)' : 'rgba(148,163,184,0.35)'}; border-radius:999px; padding:1px 7px; margin-left:6px; vertical-align:middle; white-space:nowrap;">não confirmado na ANP</span>`;
+}
+
 function posicionarUsuario(lat, lng) {
     if (!mapa || typeof L === 'undefined') return;
     if (marcadorUsuario) mapa.removeLayer(marcadorUsuario);
@@ -4511,9 +5067,11 @@ function desenharMarcadorPosto(p) {
         ? `<div style="font-size:10px; color:#166534; margin-top:7px; padding:5px 7px; background:rgba(22,101,52,0.08); border-radius:6px;"><i class="fas fa-tag" style="font-size:10px;"></i> <strong>${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu último preço neste posto'}:</strong> ${formatarPrecoPosto(precoLocal)}</div>`
         : `<div style="font-size:10px; color:#595959; margin-top:7px;">Sem preço seu neste posto. ${idxPosto >= 0 ? `<a href="#" onclick="event.preventDefault(); registrarPrecoPostoRapido(${idxPosto})" style="color:#0a7c8a; font-weight:700;">Registrar preço</a>` : ''}</div>`;
     m.bindPopup(`<div style="font-family:sans-serif; min-width:190px;">
-        <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}</div>
+        <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}${seloANPHtml(p, true)}</div>
         ${badgeBandeiraHtml(p.marca, false)}
         ${p.endereco ? `<div style="font-size:10px; color:#595959; margin-top:4px;">${escapeHtml(p.endereco)}</div>` : ''}
+        ${p.anpConfirmado && p.anpNome ? `<div style="font-size:10px; color:#595959; margin-top:2px;">Registro ANP: ${escapeHtml(p.anpNome)}${p.anpBandeira ? ' · distribuidora ' + escapeHtml(p.anpBandeira) : ''}</div>` : ''}
+        ${Array.isArray(p.produtos) && p.produtos.length ? `<div style="font-size:10px; color:#595959; margin-top:2px;">Produtos (ANP): ${escapeHtml(p.produtos.join(', '))}</div>` : ''}
         ${p.horario ? `<div style="font-size:10px; color:#595959;"><i class="far fa-clock"></i> ${escapeHtml(p.horario)}</div>` : ''}
         ${precoHtml}
         <div style="font-size:10px; color:#595959; margin-top:5px;">${formatarDistancia(p.dist)} de você</div>
@@ -4552,7 +5110,7 @@ function renderizarListaPostos(postos) {
         el.innerHTML = `
             <div style="text-align:center; padding:14px; color:#94a3b8; font-size:11px;">
                 <i class="fas fa-gas-pump" style="opacity:0.4;"></i> Nenhum posto mapeado neste raio.
-                <div style="font-size:11px; margin-top:4px;">Dados do OpenStreetMap — tente aumentar o raio.</div>
+                <div style="font-size:11px; margin-top:4px;">Dados do OpenStreetMap + registro de revendedores da ANP — tente aumentar o raio.</div>
             </div>`;
         return;
     }
@@ -4596,9 +5154,10 @@ function renderizarListaPostos(postos) {
                         ${logo}
                     </div>
                     <div style="flex:1; min-width:0;">
-                        <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}</div>
+                        <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}${seloANPHtml(p, false)}</div>
                         ${badgeBandeiraHtml(p.marca, true)}
                         <div style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
+                        ${Array.isArray(p.produtos) && p.produtos.length ? `<div style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.produtos.join(' · '))}</div>` : ''}
                         ${precoTxt
                             ? `<div style="font-size:11px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:10px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
                             : `<div style="font-size:11px; color:#94a3b8; margin-top:3px;">${refANP ? `Ref. ANP: ${PRODUTOS_ANP.filter(([c]) => refANP.precos[c]).map(([c, r]) => `${r.replace('Gasolina ', 'Gas. ')} ${fmtPreco(refANP.precos[c][0])}`).join(' · ')} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
@@ -4609,7 +5168,7 @@ function renderizarListaPostos(postos) {
                 </div>`; }).join('')}
         </div>
         ${postos.length > top.length ? `<div style="font-size:11px; color:#94a3b8; text-align:center; margin-top:6px;">+${postos.length - top.length} postos no mapa</div>` : ''}
-        <div style="font-size:10px; color:#94a3b8; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API). Bandeira depende do cadastro no mapa. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
+        <div style="font-size:10px; color:#94a3b8; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API) + registro de revendedores da ANP. ✓ ANP = posto confirmado no registro oficial do município; ponto sem nome no mapa e sem registro na ANP não é exibido. Bandeira conforme o mapa ou a distribuidora registrada na ANP. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
 }
 
 function desenharPostos(lista) {
@@ -4690,18 +5249,27 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
         postos = (cache.postos || []).map(p => ({ ...p, dist: distanciaMetros(lat, lng, p.lat, p.lng) }));
     }
 
+    // Registro da ANP do município em paralelo com o OSM. Nunca rejeita:
+    // falha vira null e cruzarPostosANP mantém a lista do mapa como está
+    // (sem selos, sem esconder nada). O cache guarda a lista crua do OSM;
+    // o cruzamento é refeito a cada exibição com o registro ANP em cache.
+    const promessaANP = obterPostosANPArea(lat, lng);
+
     if (postos) {
-        finalizarCarregamentoPostos(postos, chaveArea, el);
+        promessaANP.then(anp => {
+            if (geracao !== _postosReqGeracao) return;
+            finalizarCarregamentoPostos(cruzarPostosANP(postos, anp, lat, lng, raio), chaveArea, el);
+        });
         return;
     }
 
     if (el) el.innerHTML = `<div style="text-align:center; padding:14px; color:#94a3b8; font-size:11px;"><i class="fas fa-spinner fa-spin"></i> Buscando postos por perto...</div>`;
 
-    buscarPostosOverpass(lat, lng, raio).then(lista => {
+    Promise.all([buscarPostosOverpass(lat, lng, raio), promessaANP]).then(([lista, anp]) => {
         if (geracao !== _postosReqGeracao) return; // resposta antiga nao vence a nova
         try {
             cacheSet(chave, { ts: Date.now(), postos: lista });
-            finalizarCarregamentoPostos(lista, chaveArea, el);
+            finalizarCarregamentoPostos(cruzarPostosANP(lista, anp, lat, lng, raio), chaveArea, el);
         } catch (e) {
             postosCarregando = false;
             if (typeof AGXLogger !== 'undefined') AGXLogger.error('carregarPostosEmLocal.render', e.message, { stack: e.stack });
@@ -4712,8 +5280,11 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
         if (typeof AGXLogger !== 'undefined') AGXLogger.error('carregarPostosEmLocal.fetch', e.message || String(e));
         if (cache && Array.isArray(cache.postos) && cache.postos.length) {
             const recalc = cache.postos.map(p => ({ ...p, dist: distanciaMetros(lat, lng, p.lat, p.lng) }));
-            finalizarCarregamentoPostos(recalc, chaveArea, el);
-            if (el) el.insertAdjacentHTML('afterbegin', `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:11px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`);
+            promessaANP.then(anp => {
+                if (geracao !== _postosReqGeracao) return;
+                finalizarCarregamentoPostos(cruzarPostosANP(recalc, anp, lat, lng, raio), chaveArea, el);
+                if (el) el.insertAdjacentHTML('afterbegin', `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:11px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`);
+            });
             return;
         }
         postosCarregando = false;
@@ -4737,12 +5308,26 @@ function formatarIdadeCache(ts) {
 
 function finalizarCarregamentoPostos(postos, chaveArea, el) {
     if (!Array.isArray(postos)) postos = [];
-    postos.sort((a, b) => a.dist - b.dist);
+    // Confirmados na ANP primeiro (por distância); não confirmados no fim.
+    // Sem cruzamento (ANP fora), anpConfirmado é undefined e vale só a distância.
+    postos.sort((a, b) => ((a.anpConfirmado === false) - (b.anpConfirmado === false)) || (a.dist - b.dist));
     postosProximos = postos.slice(0, POSTOS_MAX_MAPA);
     postosCarregadoPara = chaveArea;
     desenharPostos(postosProximos);
     renderizarListaPostos(postosProximos);
     postosCarregando = false;
+    // Com os postos confirmados na mão, abastecimento sem nome pode ganhar
+    // o nome do posto perto do ponto (popup) e o aviso "Confirmar posto"
+    // da lista passa a enxergar quem está longe de posto confirmado.
+    try {
+        if (typeof abastecimentos !== 'undefined' && abastecimentos.some(a => a.geo && a.geo.lat)) {
+            renderizarMapaAbastecimentos(true);
+        }
+        const listaAbast = document.getElementById('maint-combustivel');
+        if (listaAbast && listaAbast.innerHTML && typeof renderizarAbastecimentos === 'function') {
+            renderizarAbastecimentos();
+        }
+    } catch (e) {}
     if (typeof AGXLogger !== 'undefined') {
         AGXLogger.log('POSTOS_OK', `${postosProximos.length} postos`, {
             area: chaveArea,
@@ -4794,7 +5379,7 @@ function carregarPostosProximos(forcar) {
     }, () => {
         postosCarregando = false;
         postosSemLocalizacao = true;
-        municipioAtualANP = { estado: 'SAO PAULO', municipio: 'SAO PAULO' };
+        municipioAtualANP = { estado: 'SAO PAULO', municipio: 'SAO PAULO', uf: 'SP' };
         carregarPrecosANP().then(() => { if (postosProximos.length) renderizarListaPostos(postosProximos); }).catch(() => {});
         if (typeof AGXLogger !== 'undefined') AGXLogger.log('POSTOS_GEO', 'localizacao negada/indisponivel — usando Sao Paulo');
         if (el) el.innerHTML = `<div style="text-align:center; padding:10px; color:#94a3b8; font-size:11px;"><i class="fas fa-location-dot" style="opacity:0.5;"></i> Sem localização — mostrando postos em São Paulo.</div>`;
