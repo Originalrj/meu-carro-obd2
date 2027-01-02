@@ -551,3 +551,104 @@ document.addEventListener('DOMContentLoaded', () => {
         if (b) b.remove();
     }
 });
+
+// ===== Importar histórico de outro app/planilha/papel (CSV ou texto colado) =====
+let _importPendentes = [];
+function _normCab(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
+function _parseDataImp(s){
+    s=String(s||'').trim(); if(!s) return null;
+    let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+    if(m){let a=m[3].length===2?'20'+m[3]:m[3];return `${a}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;}
+    return null;
+}
+function _parseNumImp(s){
+    if(s==null) return 0;
+    s=String(s).replace(/[R$\s]/g,'');
+    if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.');
+    else s=s.replace(/,/g,'');
+    const n=parseFloat(s); return isNaN(n)?0:n;
+}
+function _dividirLinhaCSV(linha,sep){
+    const out=[];let cur='',aspas=false;
+    for(let i=0;i<linha.length;i++){const c=linha[i];
+        if(c==='"'){if(aspas&&linha[i+1]==='"'){cur+='"';i++;}else aspas=!aspas;}
+        else if(c===sep&&!aspas){out.push(cur.trim());cur='';}
+        else cur+=c;}
+    out.push(cur.trim());return out;
+}
+function analisarImportacao(texto){
+    const linhas=String(texto||'').split(/\r?\n/).filter(l=>l.trim());
+    if(linhas.length<2) return {erro:'Arquivo vazio ou sem linhas de dados.'};
+    const sep=(linhas[0].split(';').length>=linhas[0].split(',').length)?';':',';
+    const cab=_dividirLinhaCSV(linhas[0],sep).map(_normCab);
+    const achar=(nomes)=>cab.findIndex(c=>nomes.some(n=>c===n||c.includes(n)));
+    const iData=achar(['data','date','dia']);
+    const iKm=achar(['odometro','quilometragem','km','mileage','hodometro']);
+    const iItem=achar(['servico','descricao','item','manutencao','peca','service','description','titulo','nome','tipo']);
+    const iValor=achar(['valor','custo','preco','total','amount','cost','price']);
+    const iNotas=achar(['nota','observacao','obs','notes','comentario']);
+    if(iData<0||iItem<0) return {erro:'Não reconheci as colunas. Use o modelo: Data;KM;Serviço;Valor;Notas'};
+    const regs=[];
+    for(let i=1;i<linhas.length;i++){
+        const c=_dividirLinhaCSV(linhas[i],sep);
+        const data=_parseDataImp(c[iData]); const item=(c[iItem]||'').trim();
+        if(!data||!item) continue;
+        regs.push({sistema:'Importado',item,catalogoId:null,marca:'',oficina:'',data,
+            km:iKm>=0?Math.round(_parseNumImp(c[iKm])):0,
+            custoPeca:iValor>=0?_parseNumImp(c[iValor]):0,custoMao:0,
+            notas:iNotas>=0?(c[iNotas]||''):'',criadoEm:new Date().toISOString()});
+    }
+    return {regs};
+}
+function abrirImportarHistorico(){
+    document.getElementById('modal-importar-historico')?.remove();
+    const m=document.createElement('div');m.id='modal-importar-historico';
+    m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:15000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    m.innerHTML=`<div style="background:#0f172a;border:1px solid rgba(255,255,255,.12);border-radius:14px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:18px;">
+      <div style="font-weight:800;font-size:15px;margin-bottom:6px;">Trazer histórico de outro app ou planilha</div>
+      <p style="font-size:12px;color:#94a3b8;">Exporte o CSV do outro app (Drivvo, Fuelio etc.) ou salve sua planilha como CSV e selecione aqui. Também pode colar o texto. Nada é salvo sem você conferir.</p>
+      <input type="file" id="imp-arquivo" accept=".csv,.txt,text/csv" style="width:100%;margin:10px 0;font-size:12px;">
+      <textarea id="imp-texto" rows="5" placeholder="...ou cole aqui: Data;KM;Serviço;Valor" style="width:100%;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.15);border-radius:8px;color:#fff;padding:8px;font-size:12px;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button onclick="baixarModeloImportacao()" style="flex:1;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:8px;padding:9px;font-size:12px;cursor:pointer;">Baixar modelo</button>
+        <button onclick="previsualizarImportacao()" style="flex:1;background:var(--accent,#00f2ff);border:none;color:#002;border-radius:8px;padding:9px;font-size:12px;font-weight:800;cursor:pointer;">Analisar</button>
+        <button onclick="document.getElementById('modal-importar-historico').remove()" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:8px;padding:9px 14px;font-size:12px;cursor:pointer;">Fechar</button>
+      </div>
+      <div id="imp-previa" style="margin-top:12px;font-size:12px;"></div>
+    </div>`;
+    document.body.appendChild(m);
+    m.addEventListener('click',e=>{if(e.target===m)m.remove();});
+}
+function baixarModeloImportacao(){
+    const csv='Data;KM;Serviço;Valor;Notas\n15/01/2026;150000;Óleo do Motor com Filtro;280,00;oficina do bairro\n20/03/2026;155000;Pastilha de Freio Dianteira;350,00;\n';
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
+    a.download='modelo-historico-autogestaox.csv';a.click();URL.revokeObjectURL(a.href);
+}
+async function previsualizarImportacao(){
+    const arq=document.getElementById('imp-arquivo').files[0];
+    const texto=arq?await arq.text():document.getElementById('imp-texto').value;
+    const r=analisarImportacao(texto);
+    const box=document.getElementById('imp-previa');
+    if(r.erro){box.innerHTML=`<span style="color:#f87171;">${r.erro}</span>`;return;}
+    _importPendentes=r.regs;
+    const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    box.innerHTML=`<b>${r.regs.length} registro(s) reconhecido(s):</b><div style="max-height:180px;overflow:auto;margin:8px 0;">`+
+      r.regs.slice(0,50).map(x=>`<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06);">${x.data.split('-').reverse().join('/')} · ${x.km?x.km.toLocaleString('pt-BR')+' km · ':''}${esc(x.item)}${x.custoPeca?' · R$ '+x.custoPeca.toFixed(2).replace('.',','):''}</div>`).join('')+
+      `</div><button onclick="confirmarImportacao()" style="width:100%;background:#22c55e;border:none;color:#021;border-radius:8px;padding:10px;font-weight:800;cursor:pointer;">Importar ${r.regs.length} registro(s)</button>`;
+}
+function confirmarImportacao(){
+    if(typeof carregarRegistrosManutencao==='function') carregarRegistrosManutencao();
+    const existentes=new Set((typeof registrosManutencao!=='undefined'?registrosManutencao:[]).map(r=>`${r.data}|${r.km}|${String(r.item).toLowerCase()}`));
+    let novos=0;
+    _importPendentes.forEach(r=>{
+        const k=`${r.data}|${r.km}|${r.item.toLowerCase()}`;
+        if(!existentes.has(k)){registrosManutencao.push(r);existentes.add(k);novos++;}
+    });
+    if(typeof salvarRegistrosManutencao==='function') salvarRegistrosManutencao();
+    if(typeof renderizarHistoricoManutencao==='function') renderizarHistoricoManutencao();
+    document.getElementById('modal-importar-historico')?.remove();
+    showToast(`${novos} registro(s) importado(s)${novos<_importPendentes.length?` (${_importPendentes.length-novos} duplicado(s) ignorado(s))`:''}.`,'success',6000);
+    _importPendentes=[];
+}
