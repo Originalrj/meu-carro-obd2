@@ -580,25 +580,31 @@ function _dividirLinhaCSV(linha,sep){
 function analisarImportacao(texto){
     const linhas=String(texto||'').split(/\r?\n/).filter(l=>l.trim());
     if(linhas.length<2) return {erro:'Arquivo vazio ou sem linhas de dados.'};
-    const sep=(linhas[0].split(';').length>=linhas[0].split(',').length)?';':',';
-    const cab=_dividirLinhaCSV(linhas[0],sep).map(_normCab);
-    const achar=(nomes)=>cab.findIndex(c=>nomes.some(n=>c===n||c.includes(n)));
-    const iData=achar(['data','date','dia']);
-    const iKm=achar(['odometro','quilometragem','km','mileage','hodometro']);
-    const iItem=achar(['servico','descricao','item','manutencao','peca','service','description','titulo','nome','tipo']);
-    const iValor=achar(['valor','custo','preco','total','amount','cost','price']);
-    const iNotas=achar(['nota','observacao','obs','notes','comentario']);
-    if(iData<0||iItem<0) return {erro:'Não reconheci as colunas. Use o modelo: Data;KM;Serviço;Valor;Notas'};
-    const regs=[];
-    for(let i=1;i<linhas.length;i++){
-        const c=_dividirLinhaCSV(linhas[i],sep);
-        const data=_parseDataImp(c[iData]); const item=(c[iItem]||'').trim();
+    const sep=(linhas.join('').split(';').length>=linhas.join('').split(',').length)?';':',';
+    const regs=[]; let mapa=null;
+    for(const linha of linhas){
+        if(/^\s*#/.test(linha)){ mapa=null; continue; } // secao Fuelio
+        const c=_dividirLinhaCSV(linha,sep);
+        const cab=c.map(_normCab);
+        const achar=(nomes)=>cab.findIndex(x=>nomes.some(n=>x===n||x.includes(n)));
+        const iData=achar(['data','date','dia']);
+        const iItem=achar(['servico','descricao','item','manutencao','peca','service','description','titulo','nome','tipo','categoria','category','name']);
+        if(iData>=0&&iItem>=0){ // linha de cabecalho (pode haver varias secoes)
+            mapa={iData,iItem,
+                iKm:achar(['odometro','quilometragem','odometer','odo','km','mileage','hodometro']),
+                iValor:achar(['totalcost','valor','custo','preco','total','amount','cost','price']),
+                iNotas:achar(['nota','observacao','obs','notes','comentario'])};
+            continue;
+        }
+        if(!mapa) continue;
+        const data=_parseDataImp(c[mapa.iData]); const item=(c[mapa.iItem]||'').trim();
         if(!data||!item) continue;
         regs.push({sistema:'Importado',item,catalogoId:null,marca:'',oficina:'',data,
-            km:iKm>=0?Math.round(_parseNumImp(c[iKm])):0,
-            custoPeca:iValor>=0?_parseNumImp(c[iValor]):0,custoMao:0,
-            notas:iNotas>=0?(c[iNotas]||''):'',criadoEm:new Date().toISOString()});
+            km:mapa.iKm>=0?Math.round(_parseNumImp(c[mapa.iKm])):0,
+            custoPeca:mapa.iValor>=0?_parseNumImp(c[mapa.iValor]):0,custoMao:0,
+            notas:mapa.iNotas>=0?(c[mapa.iNotas]||''):'',criadoEm:new Date().toISOString()});
     }
+    if(!regs.length) return {erro:'Não reconheci registros. Exporte o CSV do outro app ou use o modelo: Data;KM;Serviço;Valor;Notas'};
     return {regs};
 }
 function abrirImportarHistorico(){
