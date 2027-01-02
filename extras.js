@@ -403,7 +403,7 @@ function renderizarCustoTotal() {
     try { manutencoes = JSON.parse(localStorage.getItem(chaveV('maint_records')) || '[]'); } catch (e) {}
     const soma = (arr, campos) => arr.reduce((s, x) => s + (parseFloat(campos.map(c => x[c]).find(c => c !== undefined)) || 0), 0);
     const totalComb = soma(abastecimentos, ['valorTotal', 'valor', 'custo']);
-    const totalManut = soma(manutencoes, ['custo', 'valor']);
+    const totalManut = manutencoes.reduce((s,x)=>s+(parseFloat(x.custoPeca)||0)+(parseFloat(x.custoMao)||0)+(parseFloat(x.custo)||0),0);
     const total = totalComb + totalManut;
     const km = parseInt(v.km) || 0;
     const fmtR = n => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -440,6 +440,7 @@ function renderizarTendenciaSaude() {
 function renderizarExtrasPerfil() {
     renderizarDocumentos();
     renderizarCustoTotal();
+    renderizarLancamentos();
     renderizarTendenciaSaude();
 }
 
@@ -657,4 +658,69 @@ function confirmarImportacao(){
     document.getElementById('modal-importar-historico')?.remove();
     showToast(`${novos} registro(s) importado(s)${novos<_importPendentes.length?` (${_importPendentes.length-novos} duplicado(s) ignorado(s))`:''}.`,'success',6000);
     _importPendentes=[];
+}
+
+// ===== Despesas e receitas (pedágio, estacionamento, ganhos Uber/99 etc.) =====
+const CATEGORIAS_LANCAMENTO = ['Uber','99','Outro ganho','Pedágio','Estacionamento','Lavagem','Multa','Seguro','IPVA/Licenciamento','Outro gasto'];
+function renderizarLancamentos(){
+    const el=document.getElementById('perfil-lancamentos'); if(!el) return;
+    const lanc=_lerExtras('lancamentos',[]).slice().sort((a,b)=>b.data.localeCompare(a.data));
+    const mes=new Date().toISOString().slice(0,7);
+    const doMes=lanc.filter(l=>l.data.startsWith(mes));
+    const rec=doMes.filter(l=>l.tipo==='receita').reduce((s,l)=>s+l.valor,0);
+    const des=doMes.filter(l=>l.tipo==='despesa').reduce((s,l)=>s+l.valor,0);
+    const fmtR=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+    const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    el.innerHTML=`<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;"><i class="fas fa-money-bill-wave"></i> Despesas e receitas do mês</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center;">
+        <div><div style="font-size:1rem;font-weight:800;color:#4ade80;">${fmtR(rec)}</div><div style="font-size:11px;color:#94a3b8;">ganhos</div></div>
+        <div><div style="font-size:1rem;font-weight:800;color:#f87171;">${fmtR(des)}</div><div style="font-size:11px;color:#94a3b8;">despesas</div></div>
+        <div><div style="font-size:1rem;font-weight:800;color:${rec-des>=0?'#4ade80':'#f87171'};">${fmtR(rec-des)}</div><div style="font-size:11px;color:#94a3b8;">saldo do mês</div></div>
+      </div>
+      <div style="font-size:10px;color:#94a3b8;margin-top:6px;">Combustível e manutenção ficam nos registros próprios; aqui entram pedágio, estacionamento, multa, seguro e os ganhos (Uber, 99...).</div>
+      ${lanc.slice(0,8).map(l=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px;">
+        <span style="color:#e2e8f0;">${l.data.split('-').reverse().join('/')} · ${esc(l.categoria)}${l.notas?' · '+esc(l.notas):''}</span>
+        <span style="color:${l.tipo==='receita'?'#4ade80':'#f87171'};font-weight:700;">${l.tipo==='receita'?'+':'-'} ${fmtR(l.valor)}
+        <button onclick="excluirLancamento('${l.id}')" style="background:none;border:none;color:#94a3b8;cursor:pointer;margin-left:6px;"><i class="fas fa-trash-alt"></i></button></span></div>`).join('')}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+        <button onclick="abrirLancamento('receita')" style="background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.4);color:#4ade80;border-radius:8px;padding:9px;font-weight:800;cursor:pointer;">+ Ganho</button>
+        <button onclick="abrirLancamento('despesa')" style="background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.4);color:#f87171;border-radius:8px;padding:9px;font-weight:800;cursor:pointer;">+ Despesa</button>
+      </div>`;
+}
+function abrirLancamento(tipo){
+    document.getElementById('modal-lancamento')?.remove();
+    const m=document.createElement('div');m.id='modal-lancamento';
+    m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:15000;display:flex;align-items:center;justify-content:center;padding:16px;';
+    const hoje=new Date().toISOString().slice(0,10);
+    m.innerHTML=`<div style="background:#0f172a;border:1px solid rgba(255,255,255,.12);border-radius:14px;max-width:420px;width:100%;padding:18px;">
+      <div style="font-weight:800;font-size:15px;margin-bottom:12px;">${tipo==='receita'?'Novo ganho':'Nova despesa'}</div>
+      <label style="font-size:11px;color:#94a3b8;">Categoria</label>
+      <select id="lanc-cat" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">${CATEGORIAS_LANCAMENTO.map(c=>`<option>${c}</option>`).join('')}</select>
+      <label style="font-size:11px;color:#94a3b8;">Valor (R$)</label>
+      <input id="lanc-valor" inputmode="decimal" placeholder="0,00" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">
+      <label style="font-size:11px;color:#94a3b8;">Data</label>
+      <input id="lanc-data" type="date" value="${hoje}" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 10px;">
+      <label style="font-size:11px;color:#94a3b8;">Nota (opcional)</label>
+      <input id="lanc-notas" style="width:100%;padding:10px;border-radius:8px;margin:4px 0 14px;">
+      <div style="display:flex;gap:8px;">
+        <button onclick="salvarLancamento('${tipo}')" style="flex:1;background:var(--accent,#00f2ff);border:none;color:#002;border-radius:8px;padding:11px;font-weight:800;cursor:pointer;">Salvar</button>
+        <button onclick="document.getElementById('modal-lancamento').remove()" style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;border-radius:8px;padding:11px 16px;cursor:pointer;">Cancelar</button>
+      </div></div>`;
+    document.body.appendChild(m);
+    m.addEventListener('click',e=>{if(e.target===m)m.remove();});
+}
+function salvarLancamento(tipo){
+    const valor=_parseNumImp(document.getElementById('lanc-valor').value);
+    const data=document.getElementById('lanc-data').value;
+    if(!(valor>0)||!data){showToast('Informe valor e data.','warning');return;}
+    const lanc=_lerExtras('lancamentos',[]);
+    lanc.push({id:'l'+Date.now(),tipo,categoria:document.getElementById('lanc-cat').value,valor,data,notas:document.getElementById('lanc-notas').value.trim()});
+    _gravarExtras('lancamentos',lanc);
+    document.getElementById('modal-lancamento')?.remove();
+    renderizarLancamentos();
+    showToast(tipo==='receita'?'Ganho registrado.':'Despesa registrada.','success');
+}
+function excluirLancamento(id){
+    _gravarExtras('lancamentos',_lerExtras('lancamentos',[]).filter(l=>l.id!==id));
+    renderizarLancamentos();
 }
