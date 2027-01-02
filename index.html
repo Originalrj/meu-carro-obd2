@@ -29,7 +29,7 @@
         <!-- PAINEL (DASHBOARD) -->
         <div id="scr-dash" class="screen active">
             <div class="header-stats">
-                <div id="stat-conexao" class="stat-mini" style="border-color:rgba(255,255,255,0.12); color:#64748b;"><i class="fas fa-power-off"></i> Desligado</div>
+                <div id="stat-conexao" class="stat-mini" style="border-color:rgba(255,255,255,0.12); color:#94a3b8;"><i class="fas fa-power-off"></i> Desligado</div>
                 <div id="stat-tipo-conexao" class="stat-mini"><i class="fas fa-satellite-dish"></i> ELM327</div>
             </div>
 
@@ -40,7 +40,7 @@
                     <button class="btn-main" style="flex:1;margin:0;" onclick="irParaScannerPecas()">Ver onde comprar</button>
                     <button class="btn-main" style="flex:1;margin:0;background:rgba(255,255,255,0.08);color:#fff;" onclick="abrirCompatibilidade()">Funciona no meu carro?</button>
                 </div>
-                <button onclick="fecharBannerScanner()" style="background:none;border:none;color:#64748b;font-size:11px;margin-top:8px;cursor:pointer;">Já tenho scanner, não mostrar de novo</button>
+                <button onclick="fecharBannerScanner()" style="background:none;border:none;color:#94a3b8;font-size:11px;margin-top:8px;cursor:pointer;">Já tenho scanner, não mostrar de novo</button>
             </div>
             <div class="gauge-container">
                 <svg class="gauge-svg" viewBox="0 0 120 120">
@@ -55,39 +55,39 @@
 
             <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:15px;">
                 <div class="glass-card" style="padding:10px; text-align:center; border-bottom: 3px solid #ff0055; margin-bottom:0">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">TEMP. MOTOR</span>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">TEMP. MOTOR</span>
                     <div style="font-size:1.1rem; font-weight:800; color:var(--text)" id="temp-value">--</div>
                 </div>
                 <div class="glass-card" style="padding:10px; text-align:center; border-bottom: 2px solid var(--warning); margin-bottom:0">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">Combustível</span>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">Combustível</span>
                     <div style="font-size:1.1rem; font-weight:800; color:var(--text)"><span id="val-liters">--</span>L</div>
                 </div>
                 <div class="glass-card" style="padding:10px; text-align:center; border-bottom: 3px solid #00e5ff; margin-bottom:0">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">TENSÃO BAT.</span>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">TENSÃO BAT.</span>
                     <div style="font-size:1.1rem; font-weight:800; color:var(--text)" id="volt-value">--</div>
                 </div>
             </div>
 
             <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px; margin-top:10px;">
                 <div class="glass-card" style="padding:12px; background: rgba(0, 255, 170, 0.05); margin-bottom:0; text-align:center;">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">Consumo Médio</span>
-                    <div id="val-consumo-medio" style="font-size:1.1rem; font-weight:800; color:var(--success)">-- <small style="font-size:9px">km/L</small></div>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">Consumo Médio</span>
+                    <div id="val-consumo-medio" style="font-size:1.1rem; font-weight:800; color:var(--success)">-- <small style="font-size:11px">km/L</small></div>
                 </div>
                 <div class="glass-card" style="padding:12px; background: rgba(242, 179, 8, 0.05); margin-bottom:0; text-align:center;">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">KM Restantes</span>
-                    <div id="val-km-restantes" style="font-size:1.1rem; font-weight:800; color:var(--warning)">-- <small style="font-size:9px">km</small></div>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">KM Restantes</span>
+                    <div id="val-km-restantes" style="font-size:1.1rem; font-weight:800; color:var(--warning)">-- <small style="font-size:11px">km</small></div>
                 </div>
                 <div class="glass-card" style="padding:12px; background: rgba(0, 242, 255, 0.05); margin-bottom:0; text-align:center;">
-                    <span style="font-size:8px; color:#94a3b8; text-transform:uppercase">Instantâneo</span>
-                    <div id="val-instant" style="font-size:1.1rem; font-weight:800; color:var(--accent)">-- <small style="font-size:9px">km/L</small></div>
+                    <span style="font-size:10px; color:#94a3b8; text-transform:uppercase">Instantâneo</span>
+                    <div id="val-instant" style="font-size:1.1rem; font-weight:800; color:var(--accent)">-- <small style="font-size:11px">km/L</small></div>
                 </div>
             </div>
 
             <div class="glass-card" style="padding: 10px 14px; margin-top: 12px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
                 <div>
-                    <span style="font-size: 8px; color: #94a3b8; display: block; letter-spacing: 1px; text-transform:uppercase;">Odômetro</span>
+                    <span style="font-size: 10px; color: #94a3b8; display: block; letter-spacing: 1px; text-transform:uppercase;">Odômetro</span>
                     <div style="font-size: 1.05rem; font-weight: 800; color: #fff;" id="txt-odometro">-- km</div>
-                    <span id="txt-odometro-quando" style="font-size:9px; color:#64748b;"></span>
+                    <span id="txt-odometro-quando" style="font-size:11px; color:#94a3b8;"></span>
                 </div>
                 <button onclick="editarOdometro()" style="background:rgba(0,242,255,0.1); border:1px solid var(--accent); color:var(--accent); border-radius:8px; padding:8px 12px; font-size:11px; font-weight:700; cursor:pointer;" title="Atualizar odômetro"><i class="fas fa-pen"></i> Atualizar KM</button>
             </div>
@@ -193,7 +193,7 @@
 
             <div class="glass-card hidden" style="padding:12px; border-color: rgba(0,242,255,0.2)">
                 <button class="tab-btn" id="btn-toggle-simulacao" onclick="toggleSimulacao()" style="width:100%; font-size:10px; padding:8px;" title="Liga ou desliga os dados simulados"><i class="fas fa-flask"></i> Ligar simulado</button>
-                <div style="font-size:9px; color:#64748b; margin-top:6px; text-align:center;">O app inicia desligado. Dados simulados NÃO são reais.</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:6px; text-align:center;">O app inicia desligado. Dados simulados NÃO são reais.</div>
             </div>
 
             <div id="scanner-main-ui" class="glass-card" style="text-align:center; padding:15px 10px; min-height: 120px; display: flex; flex-direction: column; justify-content: center; margin-top:10px;">
@@ -266,15 +266,15 @@
             <div id="mapa-container" style="width:100%; height:45vh; border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,0.1);"></div>
             <div class="glass-card" style="margin-top:10px; padding:10px 12px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px;"><i class="fas fa-chart-line"></i> Preço indicativo ANP (semanal)</div>
-                    <button id="btn-atualizar-anp" class="btn-main" onclick="atualizarPrecosANPManual()" style="font-size:9px; padding:5px 10px;"><i class="fas fa-rotate"></i> Atualizar ANP</button>
+                    <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px;"><i class="fas fa-chart-line"></i> Preço indicativo ANP (semanal)</div>
+                    <button id="btn-atualizar-anp" class="btn-main" onclick="atualizarPrecosANPManual()" style="font-size:11px; padding:5px 10px;"><i class="fas fa-rotate"></i> Atualizar ANP</button>
                 </div>
                 <div id="anp-resumo-card" style="margin-top:6px; font-size:10px; color:#94a3b8;">Carregando referência ANP...</div>
                 <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
                     <label style="font-size:10px; color:#cbd5e1; display:flex; align-items:center; gap:6px; cursor:pointer;">
                         <input type="checkbox" id="chk-alerta-posto" onchange="toggleAlertaParadaPosto(this.checked)"> Avisar preço ao parar no posto (&gt;10s)
                     </label>
-                    <div id="alerta-posto-status" style="margin-top:4px; font-size:9px; color:#64748b;"></div>
+                    <div id="alerta-posto-status" style="margin-top:4px; font-size:11px; color:#94a3b8;"></div>
                 </div>
             </div>
             <div id="postos-info" style="margin-top:10px;"></div>
@@ -296,8 +296,8 @@
                             <option value="">VEÍCULO NÃO CONFIGURADO</option>
                         </select>
                         <div style="font-size:11px; opacity:0.6" id="lbl-veiculo-ano">Ano: --</div>
-                        <div style="font-size:9px; color:var(--warning); margin-top:4px;" id="lbl-placa-container" class="hidden">Placa: <span id="lbl-placa" style="font-weight:700;">--</span></div>
-                        <div style="font-size:9px; color:var(--accent); margin-top:2px;" id="lbl-vin-container" class="hidden">VIN: <span id="lbl-vin" style="font-family:monospace">--</span></div>
+                        <div style="font-size:11px; color:var(--warning); margin-top:4px;" id="lbl-placa-container" class="hidden">Placa: <span id="lbl-placa" style="font-weight:700;">--</span></div>
+                        <div style="font-size:11px; color:var(--accent); margin-top:2px;" id="lbl-vin-container" class="hidden">VIN: <span id="lbl-vin" style="font-family:monospace">--</span></div>
                     </div>
                     <div style="flex-shrink:0; display:flex; gap:6px;">
                         <button onclick="editarVeiculoAtivo()" id="btn-editar-veiculo" class="hidden" style="background:none; border:1px solid rgba(0,242,255,0.3); color:var(--accent); border-radius:8px; padding:6px 10px; cursor:pointer; font-size:11px; display:flex; align-items:center; gap:4px;" title="Editar veículo">
@@ -313,7 +313,7 @@
             <div id="perfil-documentos" class="glass-card" style="margin-top:10px; padding:14px;"></div>
             <div id="perfil-custo" class="glass-card" style="margin-top:10px; padding:14px;"></div>
             <div id="perfil-saude-tendencia" class="glass-card" style="margin-top:10px; padding:14px;"></div>
-            <div id="fipe-perfil-card" class="glass-card" style="margin-top:10px; padding:14px;"><div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div><div style="font-size:12px;color:#cbd5e1;">Carregando…</div></div>
+            <div id="fipe-perfil-card" class="glass-card" style="margin-top:10px; padding:14px;"><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div><div style="font-size:12px;color:#cbd5e1;">Carregando…</div></div>
 
             <!-- BOTÃO ADICIONAR / FECHAR -->
             <button class="btn-main" id="btn-toggle-form" style="width:100%; margin-top:10px; background:var(--glass); color:var(--accent); border:1px solid rgba(0,242,255,0.2);">
@@ -323,7 +323,7 @@
             <!-- VEÍCULOS RECENTES -->
             <div id="recentes-container" class="hidden" style="margin-top:10px;">
                 <div class="glass-card" style="padding:12px;">
-                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;"><i class="fas fa-history"></i> Acesso Rápido</div>
+                    <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;"><i class="fas fa-history"></i> Acesso Rápido</div>
                     <div id="recentes-list" style="display:flex; flex-direction:column; gap:6px;"></div>
                 </div>
             </div>
@@ -334,7 +334,7 @@
                     <div style="font-weight:700; font-size:13px; color:var(--accent); margin-bottom:15px;"><i class="fas fa-sliders-h"></i> <span id="prof-form-titulo">Dados do Veículo</span></div>
 
                     <!-- FIPE -->
-                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Identificação (FIPE)</div>
+                    <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Identificação (FIPE)</div>
                     <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-bottom:12px;">
                         <div>
                             <label for="inp-prof-marca">Marca</label>
@@ -353,7 +353,7 @@
                     <div id="specs-display" class="hidden" style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:8px; padding:8px 12px; margin-bottom:12px;"></div>
 
                     <!-- DOCUMENTAÇÃO -->
-                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Documentação</div>
+                    <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Documentação</div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                         <div>
                             <label for="inp-prof-placa">Placa</label>
@@ -367,7 +367,7 @@
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                         <div>
-                            <label>Combustível <span id="lbl-combustivel-hint" style="font-weight:400; text-transform:none; letter-spacing:0; color:#64748b;"></span></label>
+                            <label>Combustível <span id="lbl-combustivel-hint" style="font-weight:400; text-transform:none; letter-spacing:0; color:#94a3b8;"></span></label>
                             <select id="inp-prof-combustivel" onchange="confirmarCombustivelManual()">
                                 <option value="">Selecione...</option>
                                 <option>Gasolina</option>
@@ -386,7 +386,7 @@
                     </div>
 
                     <!-- OPERACIONAL -->
-                    <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Dados Operacionais</div>
+                    <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">Dados Operacionais</div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                         <div>
                             <label for="inp-prof-km">KM Atual *</label>
@@ -427,8 +427,8 @@
                         <span style="font-weight:600; font-size:12px; color:var(--accent);">
                             <i class="fab fa-google-drive"></i> Google Drive
                         </span>
-                        <span id="gdrive-status" style="font-size:11px; color:#64748b;">
-                            <i class="fas fa-cloud" style="color:#64748b"></i> Não conectado
+                        <span id="gdrive-status" style="font-size:11px; color:#94a3b8;">
+                            <i class="fas fa-cloud" style="color:#94a3b8"></i> Não conectado
                         </span>
                     </div>
                     <small style="color:#94a3b8; display:block; margin-bottom:10px;">Sincronize automaticamente seus dados com o Google Drive para nunca perder informações.</small>
@@ -459,8 +459,8 @@
                         <span style="font-weight:600; font-size:12px; color:var(--accent);">
                             <i class="fas fa-bug"></i> Log de Diagnóstico
                         </span>
-                        <span id="log-count" style="font-size:11px; color:#64748b;">
-                            <i class="fas fa-circle" style="color:#64748b; font-size:6px;"></i> 0 entradas
+                        <span id="log-count" style="font-size:11px; color:#94a3b8;">
+                            <i class="fas fa-circle" style="color:#94a3b8; font-size:6px;"></i> 0 entradas
                         </span>
                     </div>
                     <small style="color:#94a3b8; display:block; margin-bottom:10px;">Registra eventos do app (conexão, sensores, polling, erros) para análise. Retenção ampliada (~8h de uso).</small>

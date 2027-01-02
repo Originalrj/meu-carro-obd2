@@ -159,7 +159,7 @@ function renderizarSpecs(specs, container) {
 
     if (rows.length === 0) return;
 
-    let html = `<div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:6px;"><i class="fas fa-cogs"></i> Ficha Técnica</div>`;
+    let html = `<div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:6px;"><i class="fas fa-cogs"></i> Ficha Técnica</div>`;
     html += `<div class="specs-grid">`;
     for (const r of rows) {
         html += `<div class="spec-item"><span class="spec-label">${escapeHtml(r.label)}</span><span class="spec-value">${escapeHtml(r.value)}</span></div>`;
@@ -192,14 +192,14 @@ function renderizarRecentes() {
         const displayPlaca = (v.marca && v.placa) ? `| ${v.placa}` : '';
         div.innerHTML = `
             <div style="width:32px;height:32px;border-radius:50%;background:${isActive?'rgba(0,242,255,0.15)':'rgba(255,255,255,0.05)'};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                <i class="fas fa-car" style="color:${isActive?'var(--accent)':'#64748b'};font-size:12px;"></i>
+                <i class="fas fa-car" style="color:${isActive?'var(--accent)':'#94a3b8'};font-size:12px;"></i>
             </div>
             <div style="flex:1;min-width:0;">
                 <div style="font-size:11px;font-weight:700;color:${isActive?'var(--accent)':'var(--text)'};text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(displayName)}</div>
-                <div style="font-size:9px;color:#64748b;">${escapeHtml(displayAno)} ${escapeHtml(displayPlaca)}${!v.marca ? ' · <span style="color:var(--accent);">incompleto</span>' : ''}</div>
+                <div style="font-size:11px;color:#94a3b8;">${escapeHtml(displayAno)} ${escapeHtml(displayPlaca)}${!v.marca ? ' · <span style="color:var(--accent);">incompleto</span>' : ''}</div>
             </div>
-            ${isActive ? '<div style="font-size:8px;color:var(--accent);font-weight:700;">ATIVO</div>' : ''}
-            <button onclick="event.stopPropagation(); excluirVeiculoRecente(${idx})" style="background:none;border:none;color:#64748b;cursor:pointer;padding:4px;border-radius:4px;font-size:10px;opacity:0.6;transition:all 0.2s;" title="Excluir ${escapeHtml(displayName)}" onmouseenter="this.style.color='var(--danger)';this.style.opacity='1'" onmouseleave="this.style.color='#64748b';this.style.opacity='0.6'">
+            ${isActive ? '<div style="font-size:10px;color:var(--accent);font-weight:700;">ATIVO</div>' : ''}
+            <button onclick="event.stopPropagation(); excluirVeiculoRecente(${idx})" style="background:none;border:none;color:#94a3b8;cursor:pointer;padding:4px;border-radius:4px;font-size:10px;opacity:0.6;transition:all 0.2s;" title="Excluir ${escapeHtml(displayName)}" onmouseenter="this.style.color='var(--danger)';this.style.opacity='1'" onmouseleave="this.style.color='#94a3b8';this.style.opacity='0.6'">
                 <i class="fas fa-times"></i>
             </button>
         `;
@@ -390,7 +390,8 @@ function marcarDadosAlterados() {
 }
 function salvarVeiculos(arr) {
     marcarDadosAlterados();
-    localStorage.setItem("car_vehicles", JSON.stringify(arr));
+    try { localStorage.setItem("car_vehicles", JSON.stringify(arr)); }
+    catch (e) { if (typeof showToast==='function') showToast('Armazenamento cheio: exporte um backup e limpe o log em Configurações.', 'error'); return; }
     _veiculosCache = arr;
     marcarDadosAtualizados();
 }
@@ -1096,7 +1097,7 @@ async function executarMarcaChange(prefix) {
 
     anoSelect.onclick = null;
     const anosUnicos = {};
-    anos.forEach(a => {
+    (Array.isArray(anos)?anos:[]).forEach(a => {
         const anoNum = a.code.split('-')[0];
         if (!anosUnicos[anoNum]) anosUnicos[anoNum] = [];
         anosUnicos[anoNum].push(a);
@@ -1148,7 +1149,7 @@ async function onAnoChange(prefix) {
     }
 
     modSelect.innerHTML = '<option value="">Modelo...</option>';
-    modelos.forEach(mod => {
+    (Array.isArray(modelos)?modelos:[]).forEach(mod => {
         const opt = document.createElement('option');
         opt.value = mod.code;
         opt.textContent = mod.name;
@@ -1206,7 +1207,7 @@ async function onModeloChange() {
             <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
                 ${valor ? `<span style="font-size:11px; color:var(--success); font-weight:700;"><i class="fas fa-tag"></i> ${escapeHtml(valor)}</span>` : ''}
                 ${combustivel ? `<span style="font-size:10px; color:#94a3b8;"><i class="fas fa-gas-pump"></i> ${escapeHtml(combustivel)}</span>` : ''}
-                ${codigoFipe ? `<span style="font-size:9px; color:#64748b;">FIPE: ${escapeHtml(codigoFipe)}</span>` : ''}
+                ${codigoFipe ? `<span style="font-size:11px; color:#94a3b8;">FIPE: ${escapeHtml(codigoFipe)}</span>` : ''}
             </div>
         `;
         fipeInfo.classList.remove('hidden');
@@ -1438,7 +1439,7 @@ async function preencherPerfil(marca, modelo, ano) {
     }
 
     const anosUnicos = {};
-    anos.forEach(a => {
+    (Array.isArray(anos)?anos:[]).forEach(a => {
         const anoNum = a.code.split('-')[0];
         if (!anosUnicos[anoNum]) anosUnicos[anoNum] = [];
         anosUnicos[anoNum].push(a);
@@ -1500,7 +1501,7 @@ function renderizarOdometro() {
         if (!ts) { quando.textContent = km > 0 ? 'Toque em Atualizar KM quando abastecer ou fizer manutenção' : 'Informe o KM do painel para ativar os lembretes'; return; }
         const dias = Math.floor((Date.now() - ts) / 86400000);
         quando.textContent = dias <= 0 ? 'Atualizado hoje' : dias === 1 ? 'Atualizado ontem' : `Atualizado há ${dias} dias` + (dias >= 30 ? ' — os prazos podem estar atrasados' : '');
-        quando.style.color = dias >= 30 ? 'var(--warning)' : '#64748b';
+        quando.style.color = dias >= 30 ? 'var(--warning)' : '#94a3b8';
     }
 }
 function getKmAtual() {
@@ -1570,7 +1571,7 @@ function renderizarSaudeVeiculo() {
                     <strong style="font-size:13px; color:#fff;">${escapeHtml(catalogo.nome)}</strong>
                     <span style="color:#94a3b8; font-weight:700; font-size:10px; text-transform:uppercase;">Sem histórico</span>
                 </div>
-                <div style="font-size:9px; color:#64748b;">Nenhum serviço registrado — não dá para saber o estado. Clique para registrar a última troca.</div>
+                <div style="font-size:11px; color:#94a3b8;">Nenhum serviço registrado — não dá para saber o estado. Clique para registrar a última troca.</div>
             `;
             container.appendChild(card);
             return;
@@ -1614,7 +1615,7 @@ function renderizarSaudeVeiculo() {
             <div style="width:100%; background:rgba(255,255,255,0.05); height:6px; border-radius:3px; overflow:hidden;">
                 <div style="width:${pct}%; background:${cor}; height:100%; transition:0.4s; box-shadow: 0 0 10px ${cor}44;"></div>
             </div>
-            <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:9px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px;">
+            <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:11px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px;">
                 <span>${infoDireita}</span>
                 <span>Criticidade: <strong style="color:#fff;">${catalogo.criticidade}</strong></span>
             </div>
@@ -1733,15 +1734,15 @@ function renderizarDashboardGastos() {
 
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:15px;">
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--success);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Total Gasto</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Total Gasto</span>
                 <div style="font-size:1rem; font-weight:800; color:var(--success);">R$ ${totalGasto.toFixed(2)}</div>
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--accent);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Média/Registro</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Média/Registro</span>
                 <div style="font-size:1rem; font-weight:800; color:var(--accent);">R$ ${mediaGasto.toFixed(2)}</div>
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--warning);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Registros</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Registros</span>
                 <div style="font-size:1rem; font-weight:800; color:var(--warning);">${totalRegistros}</div>
             </div>
         </div>
@@ -1749,7 +1750,7 @@ function renderizarDashboardGastos() {
 
     // Gastos por mês (gráfico de barras)
     html += `<div class="glass-card" style="padding:15px;">
-        <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Gastos por Mês (últimos 6 meses)</div>`;
+        <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Gastos por Mês (últimos 6 meses)</div>`;
     
     Object.entries(gastosPorMes).forEach(([mes, valor]) => {
         const [ano, numMes] = mes.split('-');
@@ -1758,11 +1759,11 @@ function renderizarDashboardGastos() {
         const pct = (valor / maxGastoMes) * 100;
         html += `
             <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
-                <span style="font-size:9px; color:#94a3b8; width:30px;">${nomeMes}</span>
+                <span style="font-size:11px; color:#94a3b8; width:30px;">${nomeMes}</span>
                 <div style="flex:1; background:rgba(255,255,255,0.05); height:12px; border-radius:6px; overflow:hidden;">
                     <div style="width:${pct}%; background:var(--accent); height:100%; transition:0.5s;"></div>
                 </div>
-                <span style="font-size:9px; color:var(--accent); width:60px; text-align:right;">R$ ${valor.toFixed(2)}</span>
+                <span style="font-size:11px; color:var(--accent); width:60px; text-align:right;">R$ ${valor.toFixed(2)}</span>
             </div>
         `;
     });
@@ -1772,16 +1773,16 @@ function renderizarDashboardGastos() {
     const sistemas = Object.entries(gastosPorSistema).sort((a, b) => b[1] - a[1]);
     if (sistemas.length > 0 && sistemas[0][1] > 0) {
         html += `<div class="glass-card" style="padding:15px;">
-            <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Gastos por Sistema</div>`;
+            <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Gastos por Sistema</div>`;
         sistemas.forEach(([sistema, valor]) => {
             const pct = (valor / totalGasto) * 100;
             html += `
                 <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
-                    <span style="font-size:9px; color:#94a3b8; width:120px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sistema)}</span>
+                    <span style="font-size:11px; color:#94a3b8; width:120px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(sistema)}</span>
                     <div style="flex:1; background:rgba(255,255,255,0.05); height:12px; border-radius:6px; overflow:hidden;">
                         <div style="width:${pct}%; background:var(--warning); height:100%; transition:0.5s;"></div>
                     </div>
-                    <span style="font-size:9px; color:var(--warning); width:60px; text-align:right;">R$ ${valor.toFixed(2)}</span>
+                    <span style="font-size:11px; color:var(--warning); width:60px; text-align:right;">R$ ${valor.toFixed(2)}</span>
                 </div>
             `;
         });
@@ -1812,34 +1813,34 @@ function renderizarAbastecimentos() {
 
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:8px; margin-bottom:15px;">
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--warning);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">No Tanque</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">No Tanque</span>
                 <div style="font-size:1.1rem; font-weight:800; color:var(--warning);">${litrosRestante === '--' ? '--' : litrosRestante + 'L'}</div>
-                <div style="font-size:8px; color:#94a3b8;">${tanqueCap}L total</div>
+                <div style="font-size:10px; color:#94a3b8;">${tanqueCap}L total</div>
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--success);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Nível</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Nível</span>
                 <div style="font-size:1.1rem; font-weight:800; color:var(--success);">${nivelAtual === null ? '--' : nivelAtual.toFixed(0) + '%'}</div>
                 <div style="width:100%; background:rgba(255,255,255,0.05); height:6px; border-radius:3px; margin-top:4px;">
                     <div style="width:${nivelAtual === null ? 0 : nivelAtual}%; background:${nivelAtual !== null && nivelAtual < 20 ? 'var(--danger)' : nivelAtual !== null && nivelAtual < 40 ? 'var(--warning)' : 'var(--success)'}; height:100%; border-radius:3px;"></div>
                 </div>
-                ${nivelAtual === null ? '<div style="font-size:8px; color:#94a3b8;">sem leitura do sensor</div>' : ''}
+                ${nivelAtual === null ? '<div style="font-size:10px; color:#94a3b8;">sem leitura do sensor</div>' : ''}
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid var(--accent);">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Média Geral</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Média Geral</span>
                 <div style="font-size:1.1rem; font-weight:800; color:var(--accent);">${kmLitro || '--'} km/L</div>
-                <div style="font-size:8px; color:#94a3b8;">${abastecimentos.length} abast.</div>
+                <div style="font-size:10px; color:#94a3b8;">${abastecimentos.length} abast.</div>
             </div>
             <div class="glass-card" style="padding:12px; text-align:center; border-bottom:3px solid #f472b6;">
-                <span style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Total Gasto</span>
+                <span style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Total Gasto</span>
                 <div style="font-size:1.1rem; font-weight:800; color:#f472b6;">${totalGasto > 0 ? 'R$ ' + totalGasto.toFixed(0) : '--'}</div>
-                <div style="font-size:8px; color:#94a3b8;">combustível</div>
+                <div style="font-size:10px; color:#94a3b8;">combustível</div>
             </div>
         </div>
     `;
 
     if (ordenado.length > 0) {
         html += `<div class="glass-card" style="padding:15px; margin-bottom:12px;">
-            <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Histórico de Abastecimentos</div>
+            <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Histórico de Abastecimentos</div>
             <div style="max-height:250px; overflow-y:auto;">
                 ${ordenado.map((a, i) => {
                     const idx = abastecimentos.indexOf(a);
@@ -1852,12 +1853,12 @@ function renderizarAbastecimentos() {
                         <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; margin-bottom:6px; background:rgba(255,255,255,0.03); border-radius:8px; border-left:3px solid var(--accent);">
                             <div>
                                 <div style="font-size:11px; font-weight:700; color:#fff;">${dataFmt} — ${Number.isFinite(Number(a.litros)) ? Number(a.litros) : '?'}L${Number(a.precoLitro) > 0 ? ' — R$ ' + Number(a.precoLitro).toFixed(2).replace('.', ',') + '/L' : ''}${Number(a.custoTotal) > 0 ? ' (R$ ' + Number(a.custoTotal).toFixed(2).replace('.', ',') + ')' : ''}</div>
-                                <div style="font-size:9px; color:#94a3b8;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} KM${a.posto ? ' — ' + escapeHtml(a.posto) : ''}</div>
-                                ${kmLitroAbast ? `<div style="font-size:9px; color:var(--success);">${kmLitroAbast} km/L</div>` : ''}
+                                <div style="font-size:11px; color:#94a3b8;">${Number.isFinite(Number(a.km)) ? Number(a.km).toLocaleString('pt-BR') : '--'} KM${a.posto ? ' — ' + escapeHtml(a.posto) : ''}</div>
+                                ${kmLitroAbast ? `<div style="font-size:11px; color:var(--success);">${kmLitroAbast} km/L</div>` : ''}
                             </div>
                             <div style="display:flex; gap:6px;">
-                                <button style="background:none; border:none; color:#475569; cursor:pointer;" onclick="promptEditarAbastecimento(${idx})"><i class="fas fa-pen"></i></button>
-                                <button style="background:none; border:none; color:#475569; cursor:pointer;" onclick="removerAbastecimento(${idx})"><i class="fas fa-trash-alt"></i></button>
+                                <button style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="promptEditarAbastecimento(${idx})"><i class="fas fa-pen"></i></button>
+                                <button style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="removerAbastecimento(${idx})"><i class="fas fa-trash-alt"></i></button>
                             </div>
                         </div>
                     `;
@@ -1869,7 +1870,7 @@ function renderizarAbastecimentos() {
     const postos = Object.values(perfil).sort((a, b) => b.qualidade - a.qualidade);
     if (postos.length > 0) {
         html += `<div class="glass-card" style="padding:15px;">
-            <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Qualidade por Posto</div>
+            <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; margin-bottom:10px; font-weight:700;">Qualidade por Posto</div>
             ${postos.map(p => {
                 const cor = p.qualidade >= 80 ? 'var(--success)' : p.qualidade >= 60 ? 'var(--warning)' : 'var(--danger)';
                 const badge = p.melhorPosto ? '<span style="background:var(--success); color:#000; padding:2px 6px; border-radius:4px; font-size:7px; font-weight:800; margin-left:6px;">MELHOR</span>' : '';
@@ -1878,11 +1879,11 @@ function renderizarAbastecimentos() {
                         <div style="display:flex; justify-content:space-between; align-items:center;">
                             <div>
                                 <div style="font-size:12px; font-weight:700; color:#fff;">${escapeHtml(p.nome)}${badge}</div>
-                                <div style="font-size:9px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim}% — O₂ osc: ${p.mediaOscilacaoO2 || 0} — MAP: ${p.mediaMAP || 0} kPa</div>
+                                <div style="font-size:11px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim}% — O₂ osc: ${p.mediaOscilacaoO2 || 0} — MAP: ${p.mediaMAP || 0} kPa</div>
                             </div>
                             <div style="text-align:center;">
                                 <div style="font-size:1.2rem; font-weight:900; color:${cor};">${p.qualidade}</div>
-                                <div style="font-size:8px; color:#94a3b8;">QUALIDADE</div>
+                                <div style="font-size:10px; color:#94a3b8;">QUALIDADE</div>
                             </div>
                         </div>
                     </div>
@@ -2113,8 +2114,8 @@ function renderizarHistoricoManutencao() {
             <td>${custoMao > 0 ? 'R$ ' + custoMao.toFixed(2) : '--'}</td>
             <td>${total > 0 ? 'R$ ' + total.toFixed(2) : '--'}</td>
             <td>
-                <button style="background:none; border:none; color:#475569; cursor:pointer; margin-right:6px;" onclick="editarRegistroManutencao(${r.indexOriginal})"><i class="fas fa-pen"></i></button>
-                <button style="background:none; border:none; color:#475569; cursor:pointer;" onclick="removerRegistroManutencao(${r.indexOriginal})"><i class="fas fa-trash-alt"></i></button>
+                <button style="background:none; border:none; color:#94a3b8; cursor:pointer; margin-right:6px;" onclick="editarRegistroManutencao(${r.indexOriginal})"><i class="fas fa-pen"></i></button>
+                <button style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="removerRegistroManutencao(${r.indexOriginal})"><i class="fas fa-trash-alt"></i></button>
             </td>
         </tr>
     `}).join('');
@@ -2162,7 +2163,7 @@ function renderizarFipePerfil() {
     const f = v.fipe;
     if (!f || !f.valor) {
         el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-            <div><div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div>
+            <div><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;">Valor FIPE</div>
             <div style="font-size:12px;color:#cbd5e1;">Ainda não consultado para este veículo.</div></div>
             <button onclick="consultarFipeDireto()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;">Consultar</button></div>`;
         return;
@@ -2170,9 +2171,9 @@ function renderizarFipePerfil() {
     const quando = f.consultadoEm ? new Date(f.consultadoEm).toLocaleDateString('pt-BR') : '';
     el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <div>
-            <div style="font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;"><i class="fas fa-tag"></i> Valor FIPE ${f.mesReferencia ? '· ' + escapeHtml(f.mesReferencia) : ''}</div>
+            <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;"><i class="fas fa-tag"></i> Valor FIPE ${f.mesReferencia ? '· ' + escapeHtml(f.mesReferencia) : ''}</div>
             <div style="font-size:1.35rem;font-weight:800;color:var(--success);">${escapeHtml(f.valor)}</div>
-            <div style="font-size:9px;color:#64748b;">${f.codigo ? 'Código FIPE ' + escapeHtml(f.codigo) + ' · ' : ''}consultado em ${quando}. Valor de referência nacional, não é preço de venda.</div>
+            <div style="font-size:11px;color:#94a3b8;">${f.codigo ? 'Código FIPE ' + escapeHtml(f.codigo) + ' · ' : ''}consultado em ${quando}. Valor de referência nacional, não é preço de venda.</div>
         </div>
         <button onclick="atualizarFipePerfil()" style="background:rgba(0,242,255,0.1);border:1px solid var(--accent);color:var(--accent);border-radius:8px;padding:8px 12px;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;"><i class="fas fa-sync-alt"></i> Atualizar</button>
     </div>`;
@@ -2388,7 +2389,7 @@ function atualizarLogCount() {
     const entries = AGXLogger.getEntries();
     const count = entries.length;
     if (count === 0) {
-        el.innerHTML = '<i class="fas fa-circle" style="color:#64748b; font-size:6px;"></i> 0 entradas';
+        el.innerHTML = '<i class="fas fa-circle" style="color:#94a3b8; font-size:6px;"></i> 0 entradas';
         return;
     }
     const durMin = Math.max(0, Math.round((entries[count - 1].t - entries[0].t) / 60000));
@@ -3483,10 +3484,10 @@ function renderizarCatalogoInteligente() {
     let html = (typeof blocoManualHtml === 'function') ? blocoManualHtml(v) : '';
     html += `
         <div style="font-size:11px; color:#94a3b8; margin-bottom:5px; text-transform:uppercase;">
-            PEÇAS COMPATÍVEIS${marca ? `: <strong style="color:var(--accent);">${escapeHtml(marca)} ${escapeHtml(modelo)}</strong>` : ''}
+            ${marca ? 'PEÇAS COMPATÍVEIS' : 'CATÁLOGO DE PEÇAS — cadastre seu carro no Perfil para ver as certas'}${marca ? `: <strong style="color:var(--accent);">${escapeHtml(marca)} ${escapeHtml(modelo)}</strong>` : ''}
         </div>
         <div style="display:flex; gap:6px; margin-bottom:12px; overflow-x:auto; padding-bottom:8px; flex-wrap:nowrap;">
-            ${Object.entries(BANCO_PECAS).map(([key, cat]) => `<button class="tab-btn ${categoria === key ? 'active' : ''}" onclick="mudarCategoriaCatalogo('${key}')" style="font-size:9px; padding:6px 10px; min-width:70px; white-space:nowrap;">${cat.label}</button>`).join('')}
+            ${Object.entries(BANCO_PECAS).map(([key, cat]) => `<button class="tab-btn ${categoria === key ? 'active' : ''}" onclick="mudarCategoriaCatalogo('${key}')" style="font-size:11px; padding:6px 10px; min-width:70px; white-space:nowrap;">${cat.label}</button>`).join('')}
         </div>
     `;
 
@@ -3505,7 +3506,7 @@ function renderizarCatalogoInteligente() {
     subKeys.forEach(sk => {
         const cnt = subCounts[sk];
         const isActive = subAtiva === sk;
-        html += `<button class="tab-btn ${isActive ? 'active' : ''}" onclick="mudarSubCategoria('${sk}')" style="font-size:9px; padding:6px 10px; white-space:nowrap; display:flex; align-items:center; gap:4px;">
+        html += `<button class="tab-btn ${isActive ? 'active' : ''}" onclick="mudarSubCategoria('${sk}')" style="font-size:11px; padding:6px 10px; white-space:nowrap; display:flex; align-items:center; gap:4px;">
             ${sk}${cnt > 0 ? `<span style="background:${cnt > 2 ? 'var(--danger)' : 'var(--warning)'}; color:#000; font-size:7px; font-weight:900; padding:1px 5px; border-radius:8px; min-width:14px; text-align:center;">${cnt}</span>` : ''}
         </button>`;
     });
@@ -3517,7 +3518,7 @@ function renderizarCatalogoInteligente() {
     if (freioTras === 'disco') pecasFiltradas = pecasFiltradas.filter(p => !/Sapata de Freio/.test(p.nome));
 
     if (pecasFiltradas.length === 0) {
-        html += `<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Nenhuma peça nesta categoria.</div>`;
+        html += `<div style="text-align:center; padding:30px; color:#94a3b8; font-size:12px;">Nenhuma peça nesta categoria.</div>`;
         container.innerHTML = html;
         return;
     }
@@ -3544,7 +3545,7 @@ function renderizarCatalogoInteligente() {
             <div class="glass-card" style="display:flex; justify-content:space-between; align-items:center; padding:14px; margin-bottom:10px; border-left:3px solid ${corBorda};">
                 <div style="flex:1; padding-right:10px;">
                     <div style="display:flex; align-items:center; flex-wrap:wrap;">
-                        <span style="font-size:9px; color:var(--accent); text-transform:uppercase;">Vida útil: ${peca.vidaUtilKm > 0 ? peca.vidaUtilKm.toLocaleString() + ' km' : (peca.vidaUtilMeses ? peca.vidaUtilMeses + ' meses' : '--')}</span>
+                        <span style="font-size:11px; color:var(--accent); text-transform:uppercase;">Vida útil: ${peca.vidaUtilKm > 0 ? peca.vidaUtilKm.toLocaleString() + ' km' : (peca.vidaUtilMeses ? peca.vidaUtilMeses + ' meses' : '--')}</span>
                         ${badgeUrgencia}
                     </div>
                     <strong style="font-size:13px; color:#fff;">${escapeHtml(peca.nome)}</strong>
@@ -3604,7 +3605,7 @@ function renderizarPlanoNecessidades() {
     `;
 
     if (listaNecessidades.length === 0) {
-        container.innerHTML += '<div style="text-align:center; padding:30px; color:#475569; font-size:12px;">Sacola vazia.<br>Itens vencidos ou abaixo de 20% entram aqui sozinhos.</div>';
+        container.innerHTML += '<div style="text-align:center; padding:30px; color:#94a3b8; font-size:12px;">Sacola vazia.<br>Itens vencidos ou abaixo de 20% entram aqui sozinhos.</div>';
         return;
     }
 
@@ -3622,23 +3623,23 @@ function renderizarPlanoNecessidades() {
             <div class="glass-card" style="border-left: 4px solid ${corAlerta}; padding: 14px; margin-bottom: 10px;">
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px;">
                     <div>
-                        <span style="background: ${corAlerta}; color: #000; font-size: 8px; font-weight: 900; padding: 2px 6px; border-radius: 3px; text-transform: uppercase;">${escapeHtml(item.prioridade)}</span>
+                        <span style="background: ${corAlerta}; color: #000; font-size: 10px; font-weight: 900; padding: 2px 6px; border-radius: 3px; text-transform: uppercase;">${escapeHtml(item.prioridade)}</span>
                         <strong style="font-size: 14px; color: #fff; display: block; margin-top: 4px;">${escapeHtml(item.nome)}</strong>
                         <span style="font-size: 10px; color: #94a3b8; display: block; margin-top: 2px;">${escapeHtml(item.motivo)}</span>
                     </div>
                     <div style="display:flex; gap:6px; align-items:center;">
-                        <button style="background:none; border:none; color:#475569; cursor:pointer; font-size:12px;" onclick="editarPrecoPeca(${index})" title="Editar preço"><i class="fas fa-tag"></i></button>
-                        <button style="background:none; border:none; color:#475569; cursor:pointer;" onclick="removerDosNecessarios(${index})"><i class="fas fa-trash-alt"></i></button>
+                        <button style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:12px;" onclick="editarPrecoPeca(${index})" title="Editar preço"><i class="fas fa-tag"></i></button>
+                        <button style="background:none; border:none; color:#94a3b8; cursor:pointer;" onclick="removerDosNecessarios(${index})"><i class="fas fa-trash-alt"></i></button>
                     </div>
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
-                    <span style="font-size:9px; color:#64748b;">Vida útil restante:</span>
+                    <span style="font-size:11px; color:#94a3b8;">Vida útil restante:</span>
                     <span style="font-size:10px; color:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; font-weight:bold;">${item.vidaUtilPct === null || item.vidaUtilPct === undefined ? 'não é desgaste — é falha detectada' : Math.min(100, Math.max(0, Number(item.vidaUtilPct))) + '%'}</span>
                 </div>
                 <div style="width:100%; background:#1e293b; height:6px; border-radius:3px; overflow:hidden; margin-top:4px;">
                     <div style="width:${Number.isFinite(Number(item.vidaUtilPct)) ? Math.min(100, Math.max(0, Number(item.vidaUtilPct))) : 0}%; background:${Number(item.vidaUtilPct) <= 20 ? 'var(--danger)' : corAlerta}; height:100%;"></div>
                 </div>
-                ${Number(item.preco) > 0 ? `<div style="font-size:11px; color:var(--success); margin-top:6px; font-weight:700;">R$ ${Number(item.preco).toFixed(2).replace('.', ',')}</div>` : `<div style="font-size:10px; color:#475569; margin-top:6px; cursor:pointer;" onclick="editarPrecoPeca(${index})">+ Adicionar preço</div>`}
+                ${Number(item.preco) > 0 ? `<div style="font-size:11px; color:var(--success); margin-top:6px; font-weight:700;">R$ ${Number(item.preco).toFixed(2).replace('.', ',')}</div>` : `<div style="font-size:10px; color:#94a3b8; margin-top:6px; cursor:pointer;" onclick="editarPrecoPeca(${index})">+ Adicionar preço</div>`}
                 ${(typeof botoesAfiliadosHtml === 'function') ? botoesAfiliadosHtml(item.nome, true) : ''}
             </div>
         `;
@@ -3764,7 +3765,7 @@ function renderizarMapaAbastecimentos() {
             <div style="text-align:center; padding:20px; color:#94a3b8;">
                 <i class="fas fa-map-marker-alt" style="font-size:2rem; opacity:0.3; margin-bottom:8px;"></i>
                 <p style="font-size:11px;">Nenhum abastecimento com localização registrado.</p>
-                <p style="font-size:9px;">A geolocalização é capturada automaticamente a cada abastecimento.</p>
+                <p style="font-size:11px;">A geolocalização é capturada automaticamente a cada abastecimento.</p>
             </div>`;
         return;
     }
@@ -3802,14 +3803,14 @@ function renderizarMapaAbastecimentos() {
     document.getElementById('mapa-info').innerHTML = `
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <div style="flex:1; min-width:100px; background:rgba(255,255,255,0.03); padding:10px; border-radius:8px; text-align:center;">
-                <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Total</div>
+                <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Total</div>
                 <div style="font-size:1.1rem; font-weight:800; color:var(--accent);">${comGeo.length}</div>
-                <div style="font-size:8px; color:#666;">abastecimentos</div>
+                <div style="font-size:10px; color:#666;">abastecimentos</div>
             </div>
             <div style="flex:1; min-width:100px; background:rgba(255,255,255,0.03); padding:10px; border-radius:8px; text-align:center;">
-                <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Postos</div>
+                <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Postos</div>
                 <div style="font-size:1.1rem; font-weight:800; color:var(--accent);">${new Set(comGeo.map(a => a.posto).filter(Boolean)).size}</div>
-                <div style="font-size:8px; color:#666;">diferentes</div>
+                <div style="font-size:10px; color:#666;">diferentes</div>
             </div>
         </div>`;
 }
@@ -3907,14 +3908,14 @@ function bandeiraPostoInfo(marca) {
 function badgeBandeiraHtml(marca, compacto) {
     if (!marca) {
         return compacto
-            ? `<div style="font-size:9px; color:#64748b; margin-top:2px;">Bandeira: não informada no mapa</div>`
+            ? `<div style="font-size:11px; color:#94a3b8; margin-top:2px;">Bandeira: não informada no mapa</div>`
             : `<div style="font-size:10px; color:#888; margin-top:3px;">Bandeira: não informada no mapa</div>`;
     }
     const b = bandeiraPostoInfo(marca);
     const size = compacto
-        ? 'font-size:9px; padding:2px 7px;'
+        ? 'font-size:11px; padding:2px 7px;'
         : 'font-size:11px; padding:3px 10px;';
-    const letter = compacto ? 'font-size:8px' : 'font-size:9px';
+    const letter = compacto ? 'font-size:10px' : 'font-size:11px';
     return `<span style="display:inline-flex; align-items:center; gap:5px; margin-top:3px; border-radius:999px; ${size} background:${b.cor}1f; border:1px solid ${b.cor}66; color:${b.cor}; font-weight:700; max-width:100%;">
         <span style="display:inline-flex; align-items:center; justify-content:center; min-width:14px; padding:1px 3px; border-radius:4px; background:${b.cor}; color:#fff; ${letter}; letter-spacing:.3px;">${escapeHtml(b.sigla)}</span>
         <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${compacto ? escapeHtml(marca) : 'Bandeira: ' + escapeHtml(marca)}</span>
@@ -4189,8 +4190,8 @@ function desenharMarcadorPosto(p) {
     const bg = temBandeira ? infoBandeira.cor : 'var(--accent)';
     const fg = temBandeira ? '#fff' : '#062a2e';
     const conteudo = temBandeira
-        ? `<span style="font-size:8px; font-weight:800; letter-spacing:.2px;">${escapeHtml(infoBandeira.sigla)}</span>`
-        : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:9px;"></i>`;
+        ? `<span style="font-size:10px; font-weight:800; letter-spacing:.2px;">${escapeHtml(infoBandeira.sigla)}</span>`
+        : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:11px;"></i>`;
     const icon = L.divIcon({
         className: '',
         html: `<div title="${escapeHtml((p && p.marca) || 'Posto')}" style="background:${bg}; width:26px; height:26px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${conteudo}</div>`,
@@ -4201,7 +4202,7 @@ function desenharMarcadorPosto(p) {
     const idxPosto = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos.indexOf(p) : -1;
     const precoLocal = ultimoPrecoRegistradoPosto(p);
     const precoHtml = precoLocal
-        ? `<div style="font-size:10px; color:#166534; margin-top:7px; padding:5px 7px; background:rgba(22,101,52,0.08); border-radius:6px;"><i class="fas fa-tag" style="font-size:8px;"></i> <strong>${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu último preço neste posto'}:</strong> ${formatarPrecoPosto(precoLocal)}</div>`
+        ? `<div style="font-size:10px; color:#166534; margin-top:7px; padding:5px 7px; background:rgba(22,101,52,0.08); border-radius:6px;"><i class="fas fa-tag" style="font-size:10px;"></i> <strong>${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu último preço neste posto'}:</strong> ${formatarPrecoPosto(precoLocal)}</div>`
         : `<div style="font-size:10px; color:#777; margin-top:7px;">Sem preço seu neste posto. ${idxPosto >= 0 ? `<a href="#" onclick="event.preventDefault(); registrarPrecoPostoRapido(${idxPosto})" style="color:#0a7c8a; font-weight:700;">Registrar preço</a>` : ''}</div>`;
     m.bindPopup(`<div style="font-family:sans-serif; min-width:190px;">
         <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}</div>
@@ -4214,7 +4215,7 @@ function desenharMarcadorPosto(p) {
             <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener" style="font-size:11px; color:#0a7c8a; font-weight:700;">Traçar rota</a>
             <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((p.nome || 'posto') + ' ' + (p.endereco || ''))}" target="_blank" rel="noopener" style="font-size:11px; color:#555;">Ver no Maps</a>
         </div>
-        <div style="font-size:9px; color:#888; margin-top:6px; line-height:1.3;">Preço em tempo real por posto não está disponível por API pública gratuita. O app mostra só preços que você registrou.</div>
+        <div style="font-size:11px; color:#888; margin-top:6px; line-height:1.3;">Preço em tempo real por posto não está disponível por API pública gratuita. O app mostra só preços que você registrou.</div>
     </div>`);
     m.addTo(mapa);
     postosMarkers.push(m);
@@ -4245,7 +4246,7 @@ function renderizarListaPostos(postos) {
         el.innerHTML = `
             <div style="text-align:center; padding:14px; color:#94a3b8; font-size:11px;">
                 <i class="fas fa-gas-pump" style="opacity:0.4;"></i> Nenhum posto mapeado neste raio.
-                <div style="font-size:9px; margin-top:4px;">Dados do OpenStreetMap — tente aumentar o raio.</div>
+                <div style="font-size:11px; margin-top:4px;">Dados do OpenStreetMap — tente aumentar o raio.</div>
             </div>`;
         return;
     }
@@ -4258,7 +4259,7 @@ function renderizarListaPostos(postos) {
             const d = refANP.precos[chave];
             return `<div style="display:flex; justify-content:space-between; gap:8px; padding:2px 0;">
                 <span>${rotulo}</span>
-                <span><strong style="color:#fff;">${fmtPreco(d[0])}</strong> <span style="color:#64748b;">(${fmtPreco(d[1])}–${fmtPreco(d[2])})</span></span>
+                <span><strong style="color:#fff;">${fmtPreco(d[0])}</strong> <span style="color:#94a3b8;">(${fmtPreco(d[1])}–${fmtPreco(d[2])})</span></span>
             </div>`;
         }).join('') : '';
     const bannerANP = refANP ? `
@@ -4266,10 +4267,10 @@ function renderizarListaPostos(postos) {
             <strong style="color:var(--accent);">Referência ANP — ${escapeHtml(refANP.rotulo)}</strong>
             (${formatarSemanaANP(refANP.semana)})
             <div style="margin-top:4px;">${linhasANP}</div>
-            <div style="font-size:8px; color:#64748b; margin-top:4px;">Média (e faixa) dos postos pesquisados pela ANP; o preço de cada posto pode variar. Toque em "Registrar preço" para informar o valor real.</div>
+            <div style="font-size:10px; color:#94a3b8; margin-top:4px;">Média (e faixa) dos postos pesquisados pela ANP; o preço de cada posto pode variar. Toque em "Registrar preço" para informar o valor real.</div>
         </div>` : '';
     el.innerHTML = bannerANP + `
-        <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">
+        <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:1px; margin-bottom:8px;">
             <i class="fas fa-gas-pump"></i> Postos próximos (${postos.length})${postosSemLocalizacao ? ' — referência: São Paulo (sem sua localização)' : ''}
         </div>
         <div style="display:flex; flex-direction:column; gap:6px;">
@@ -4281,7 +4282,7 @@ function renderizarListaPostos(postos) {
                 const border = (p && p.marca) ? infoBandeira.cor : 'rgba(0,242,255,0.3)';
                 const fg = (p && p.marca) ? '#fff' : 'var(--accent)';
                 const logo = (p && p.marca)
-                    ? `<span style="font-size:8px; font-weight:800;">${escapeHtml(infoBandeira.sigla)}</span>`
+                    ? `<span style="font-size:10px; font-weight:800;">${escapeHtml(infoBandeira.sigla)}</span>`
                     : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:10px;"></i>`;
                 return `
                 <div onclick="focarPosto(${i})" style="display:flex; align-items:flex-start; gap:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 10px; cursor:pointer;">
@@ -4291,18 +4292,18 @@ function renderizarListaPostos(postos) {
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}</div>
                         ${badgeBandeiraHtml(p.marca, true)}
-                        <div style="font-size:9px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
+                        <div style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
                         ${precoTxt
-                            ? `<div style="font-size:9px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:8px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
-                            : `<div style="font-size:9px; color:#64748b; margin-top:3px;">${refANP ? `Ref. ANP: ${PRODUTOS_ANP.filter(([c]) => refANP.precos[c]).map(([c, r]) => `${r.replace('Gasolina ', 'Gas. ')} ${fmtPreco(refANP.precos[c][0])}`).join(' · ')} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
+                            ? `<div style="font-size:11px; color:#86efac; margin-top:3px;"><i class="fas fa-tag" style="font-size:10px;"></i> ${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu preço'}: ${precoTxt}</div>`
+                            : `<div style="font-size:11px; color:#94a3b8; margin-top:3px;">${refANP ? `Ref. ANP: ${PRODUTOS_ANP.filter(([c]) => refANP.precos[c]).map(([c, r]) => `${r.replace('Gasolina ', 'Gas. ')} ${fmtPreco(refANP.precos[c][0])}`).join(' · ')} · ` : 'Sem preço registrado. '}<a href="#" onclick="event.preventDefault(); event.stopPropagation(); registrarPrecoPostoRapido(${i})" style="color:#67e8f9; font-weight:700;">Registrar preço</a></div>`}
                     </div>
                     <div style="text-align:right; flex:0 0 auto;">
                         <div style="font-size:10px; font-weight:700; color:var(--accent);">${formatarDistancia(p.dist)}</div>
                     </div>
                 </div>`; }).join('')}
         </div>
-        ${postos.length > top.length ? `<div style="font-size:9px; color:#64748b; text-align:center; margin-top:6px;">+${postos.length - top.length} postos no mapa</div>` : ''}
-        <div style="font-size:8px; color:#475569; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API). Bandeira depende do cadastro no mapa. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
+        ${postos.length > top.length ? `<div style="font-size:11px; color:#94a3b8; text-align:center; margin-top:6px;">+${postos.length - top.length} postos no mapa</div>` : ''}
+        <div style="font-size:10px; color:#94a3b8; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API). Bandeira depende do cadastro no mapa. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
 }
 
 function desenharPostos(lista) {
@@ -4406,14 +4407,14 @@ function carregarPostosEmLocal(lat, lng, raio, el, forcar) {
         if (cache && Array.isArray(cache.postos) && cache.postos.length) {
             const recalc = cache.postos.map(p => ({ ...p, dist: distanciaMetros(lat, lng, p.lat, p.lng) }));
             finalizarCarregamentoPostos(recalc, chaveArea, el);
-            if (el) el.insertAdjacentHTML('afterbegin', `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:9px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`);
+            if (el) el.insertAdjacentHTML('afterbegin', `<div style="text-align:center; padding:8px; color:#94a3b8; font-size:11px;"><i class="fas fa-clock"></i> Sem internet — mostrando postos salvos ${formatarIdadeCache(cache.ts)}.</div>`);
             return;
         }
         postosCarregando = false;
         if (el) el.innerHTML = `
             <div style="text-align:center; padding:14px; color:#94a3b8; font-size:11px;">
                 <i class="fas fa-triangle-exclamation" style="color:var(--warning);"></i> Não foi possível buscar os postos agora.
-                <div style="font-size:9px; margin-top:4px;">As instâncias do OpenStreetMap podem estar sobrecarregadas. Tente de novo em alguns segundos.</div>
+                <div style="font-size:11px; margin-top:4px;">As instâncias do OpenStreetMap podem estar sobrecarregadas. Tente de novo em alguns segundos.</div>
                 <button class="btn-main" onclick="carregarPostosProximos(true)" style="font-size:10px; padding:6px 12px; margin-top:8px;">Tentar de novo</button>
             </div>`;
     });

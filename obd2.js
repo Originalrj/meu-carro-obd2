@@ -125,7 +125,7 @@ function atualizarBadgeconexao() {
         } else {
             el.innerHTML = '<i class="fas fa-power-off"></i> Desligado';
             el.style.borderColor = 'rgba(255,255,255,0.12)';
-            el.style.color = '#64748b';
+            el.style.color = '#94a3b8';
             el.style.fontWeight = '400';
         }
     }
@@ -142,7 +142,7 @@ function atualizarBadgeconexao() {
         } else {
             elTipo.innerHTML = '<i class="fas fa-power-off"></i> Ligue o simulado ou conecte o ELM327';
             elTipo.style.borderColor = 'rgba(255,255,255,0.12)';
-            elTipo.style.color = '#64748b';
+            elTipo.style.color = '#94a3b8';
         }
     }
 }
@@ -567,9 +567,15 @@ function analyzeSensorDiagnostics() {
     // ============================================================
     // Sensor ausente (null) NUNCA pode satisfazer comparação de "valor baixo":
     // em JS, null < 250 é true e gerava diagnóstico crítico falso.
-    const isLean = (stft !== null && stft > 5) || (ltft !== null && ltft > 5);
-    const isRich = (stft !== null && stft < -5) || (ltft !== null && ltft < -5);
-    const mapHigh = map !== null && map > 65;
+    // Persistencia real: media do trim TOTAL nas ultimas amostras com
+    // motor quente. Amostra isolada (transitorio, adaptacao de etanol,
+    // open loop frio) nao vira diagnostico critico.
+    const _trims = H.fuelTrimSTFT.map((s,i)=> (Number.isFinite(s)&&Number.isFinite(H.fuelTrimLTFT[i])) ? s+H.fuelTrimLTFT[i] : null).filter(Number.isFinite).slice(-10);
+    const trimMedio = _trims.length >= 6 ? _trims.reduce((a,b)=>a+b,0)/_trims.length : null;
+    const motorQuente = (V('tempMotor') !== null && V('tempMotor') >= 70);
+    const isLean = motorQuente && trimMedio !== null && trimMedio > 8;
+    const isRich = motorQuente && trimMedio !== null && trimMedio < -8;
+    const mapHigh = map !== null && map > 65 && carga !== null && carga < 30; // MAP alto sob carga/turbo/diesel e normal
     const mapNormal = map !== null && map >= 30 && map <= 65;
     const mapLow = map !== null && map < 30;
     const o2Rich = o2 !== null && o2 > 0.6;
@@ -1035,7 +1041,7 @@ function analyzeSensorDiagnostics() {
             ${diagnosticoFinal ? `<div style="font-size:10px; color:var(--accent); margin-top:4px;">Diagnóstico: ${diagnosticoFinal}</div>` : ''}
         </div>
         ${tests.map(t => {
-            const cor = t.nivel === 'critico' ? 'var(--danger)' : t.nivel === 'alerta' ? 'var(--warning)' : t.nivel === 'ok' ? 'var(--success)' : '#64748b';
+            const cor = t.nivel === 'critico' ? 'var(--danger)' : t.nivel === 'alerta' ? 'var(--warning)' : t.nivel === 'ok' ? 'var(--success)' : '#94a3b8';
             const bg = t.nivel === 'critico' ? 'rgba(239,68,68,0.1)' : t.nivel === 'alerta' ? 'rgba(251,191,36,0.1)' : t.nivel === 'ok' ? 'rgba(34,197,94,0.05)' : 'rgba(100,116,139,0.05)';
             return `
                 <div style="background:${bg}; border:1px solid ${cor}30; border-radius:10px; padding:12px; margin-bottom:8px;">
@@ -1204,6 +1210,7 @@ function simularDadosOBD() {
 
     atualizarAcumuladores();
     addSensorHistory();
+    if (typeof _atualizarPreBaseline==='function') _atualizarPreBaseline();
     RenderTick.marcar();
 
     if (++_sensorLogCount % 10 === 0) {
@@ -2358,8 +2365,8 @@ function gerarHtmlDtcPt(codigo, pt) {
     return `
         <div style="margin-top:10px; padding:11px; background:rgba(255,255,255,0.04); border-radius:8px; border:1px solid rgba(255,255,255,0.07);">
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
-                <span style="background:${urgCor}; color:#000; font-size:8px; font-weight:900; padding:3px 7px; border-radius:4px; text-transform:uppercase;">Urgência: ${urgLabel}</span>
-                <span style="background:${dirigirCor}; color:#000; font-size:8px; font-weight:900; padding:3px 7px; border-radius:4px;">${escapeHtml(dirigirTxt)}</span>
+                <span style="background:${urgCor}; color:#000; font-size:10px; font-weight:900; padding:3px 7px; border-radius:4px; text-transform:uppercase;">Urgência: ${urgLabel}</span>
+                <span style="background:${dirigirCor}; color:#000; font-size:10px; font-weight:900; padding:3px 7px; border-radius:4px;">${escapeHtml(dirigirTxt)}</span>
             </div>
             <div style="font-size:13px; font-weight:800; color:#fff; margin-bottom:5px;">${escapeHtml(pt.titulo)}</div>
             <p style="font-size:12px; line-height:1.5; color:#cbd5e1; margin:0;">${escapeHtml(pt.explicacao)}</p>
@@ -2368,7 +2375,7 @@ function gerarHtmlDtcPt(codigo, pt) {
             ${pecas.length ? `<div style="margin-top:4px; font-size:10px; color:#94a3b8;"><strong style="color:var(--success);">Peças prováveis:</strong> ${escapeHtml(pecas.join(', '))}</div>` : ''}
             ${pt.custo ? `<div style="margin-top:4px; font-size:10px; color:#94a3b8;"><strong>Custo estimado:</strong> ${escapeHtml(pt.custo)}</div>` : ''}
         </div>
-        <div style="margin-top:9px; font-size:9px; color:#64748b; text-transform:uppercase; font-weight:700; letter-spacing:0.5px;">Detalhamento técnico</div>`;
+        <div style="margin-top:9px; font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; letter-spacing:0.5px;">Detalhamento técnico</div>`;
 }
 
 function gerarHtmlErroTorque(codigo) {
@@ -2385,7 +2392,7 @@ function gerarHtmlErroTorque(codigo) {
     let html = `
         <div style="margin-bottom: 15px; padding: 15px; background: rgba(255,0,85,0.05); border-radius: 12px; border-left: 4px solid ${nivelCor};">
             <div style="font-size: 1.8rem; font-weight: 900; color: ${nivelCor}; line-height: 1;">${codigo}</div>
-            <div style="font-size: 9px; color: var(--accent); text-transform: uppercase; font-weight: 800; margin: 6px 0;">
+            <div style="font-size: 11px; color: var(--accent); text-transform: uppercase; font-weight: 800; margin: 6px 0;">
                 ${escapeHtml(sistema)}${subsistema ? ' — ' + escapeHtml(subsistema) : ''}
             </div>${gerarHtmlDtcPt(codigo, pt)}
             <p style="font-size: 11px; line-height: 1.4; color: #94a3b8; margin: 0;">${desc}</p>`;
@@ -3035,7 +3042,10 @@ function parseObdResponse(response, pidCtx) {
         } else if (cargaReal !== null && rpmReal !== null && rpmReal > 300) {
             // Estimativa grosseira: fica em consumoEsperado, NÃO vira sensor
             // suportado nem alimenta acumulador como se fosse medição.
-            const baseConsumo = 0.6 + (cargaReal / 100) * 6 + (rpmReal / 8000) * 3;
+            const mafReal = getSensorValue('maf');
+            const baseConsumo = (mafReal !== null && mafReal > 0)
+                ? (mafReal * 3600) / (14.7 * 740) // MAF g/s -> L/h (gasolina)
+                : 0.6 + (cargaReal / 100) * 6 + (rpmReal / 8000) * 3;
             leiturasOBD.consumoEsperado = baseConsumo;
             leiturasOBD.consumoInstantaneo = null;
         } else {
@@ -3047,6 +3057,7 @@ function parseObdResponse(response, pidCtx) {
 
     atualizarAcumuladores();
     addSensorHistory();
+    if (typeof _atualizarPreBaseline==='function') _atualizarPreBaseline();
     detectarAnomalias();
     RenderTick.marcar();
 }
@@ -3282,7 +3293,7 @@ function renderizarSensores() {
             const card = document.createElement('div');
             card.style.cssText = 'background:rgba(255,255,255,0.03); padding:10px; border-radius:8px; border-left:3px solid #333;';
             const label = document.createElement('div');
-            label.style.cssText = 'font-size:8px; color:#94a3b8; text-transform:uppercase;';
+            label.style.cssText = 'font-size:10px; color:#94a3b8; text-transform:uppercase;';
             label.textContent = `${sDef.icon} ${sDef.label}`;
             const value = document.createElement('div');
             value.style.cssText = 'font-size:1.1rem; font-weight:800; color:#666;';
@@ -3309,7 +3320,7 @@ function renderizarSensores() {
             continue;
         }
         if (st !== 'supported' || val === null || val === undefined || Number.isNaN(val)) {
-            card.style.borderLeft = '3px solid #475569';
+            card.style.borderLeft = '3px solid #94a3b8';
             card.style.opacity = '0.7';
             label.style.color = '#94a3b8';
             value.style.color = '#94a3b8';
@@ -3703,7 +3714,7 @@ function renderizarDiagnostico() {
     statusContainer.style.borderRadius = '12px';
 
     alertasContainer.innerHTML = alertas.length > 0
-        ? '<div style="font-size:9px; color:var(--danger); text-transform:uppercase; font-weight:800; margin-bottom:8px;">Alertas Detectados</div>' +
+        ? '<div style="font-size:11px; color:var(--danger); text-transform:uppercase; font-weight:800; margin-bottom:8px;">Alertas Detectados</div>' +
           alertas.map(a => `
             <div style="padding:10px 12px; margin-bottom:8px; border-radius:8px; background:rgba(255,255,255,0.03); border-left:3px solid ${a.nivel === 'critico' ? 'var(--danger)' : 'var(--warning)'};">
                 <div style="font-size:12px; font-weight:700; color:${a.nivel === 'critico' ? 'var(--danger)' : 'var(--warning)'};">${a.msg}</div>
@@ -3713,11 +3724,11 @@ function renderizarDiagnostico() {
         : '';
 
     sugestoesContainer.innerHTML = sugestoes.length > 0
-        ? '<div style="font-size:9px; color:var(--accent); text-transform:uppercase; font-weight:800; margin-bottom:8px; margin-top:10px;">Sugestões de Diagnóstico</div>' +
+        ? '<div style="font-size:11px; color:var(--accent); text-transform:uppercase; font-weight:800; margin-bottom:8px; margin-top:10px;">Sugestões de Diagnóstico</div>' +
           sugestoes.map(s => `
             <div style="padding:10px 12px; margin-bottom:8px; border-radius:8px; background:rgba(0,242,255,0.03); border-left:3px solid var(--accent);">
                 <div style="font-size:11px; color:#e2e8f0;">${s.texto}</div>
-                <div style="font-size:9px; color:${s.prioridade === 'alta' ? 'var(--danger)' : s.prioridade === 'media' ? 'var(--warning)' : '#94a3b8'}; margin-top:3px; text-transform:uppercase; font-weight:700;">Prioridade: ${s.prioridade}</div>
+                <div style="font-size:11px; color:${s.prioridade === 'alta' ? 'var(--danger)' : s.prioridade === 'media' ? 'var(--warning)' : '#94a3b8'}; margin-top:3px; text-transform:uppercase; font-weight:700;">Prioridade: ${s.prioridade}</div>
             </div>
         `).join('')
         : '';
@@ -3788,30 +3799,30 @@ function renderizarDiagnostico() {
 
                 <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:12px;">
                     <div style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:8px;">
-                        <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Atual</div>
+                        <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Atual</div>
                         <div style="font-size:1.1rem; font-weight:800; color:${statusCor};">${real.toFixed(1)}</div>
-                        <div style="font-size:8px; color:#94a3b8;">L/h</div>
+                        <div style="font-size:10px; color:#94a3b8;">L/h</div>
                     </div>
                     <div style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:8px;">
-                        <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Esperado</div>
+                        <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Esperado</div>
                         <div style="font-size:1.1rem; font-weight:800; color:var(--success);">${esperado.toFixed(1)}</div>
-                        <div style="font-size:8px; color:#94a3b8;">L/h</div>
+                        <div style="font-size:10px; color:#94a3b8;">L/h</div>
                     </div>
                     <div style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:8px;">
-                        <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">Diferença</div>
+                        <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Diferença</div>
                         <div style="font-size:1.1rem; font-weight:800; color:${delta > 0.5 ? 'var(--danger)' : 'var(--success)'};">${delta > 0 ? '+' : ''}${delta.toFixed(1)}</div>
-                        <div style="font-size:8px; color:#94a3b8;">L/h (${pctDelta > 0 ? '+' : ''}${pctDelta}%)</div>
+                        <div style="font-size:10px; color:#94a3b8;">L/h (${pctDelta > 0 ? '+' : ''}${pctDelta}%)</div>
                     </div>
                 </div>
 
                 <div style="margin-bottom:12px;">
-                    <div style="display:flex; justify-content:space-between; font-size:8px; color:#94a3b8; margin-bottom:4px;">
+                    <div style="display:flex; justify-content:space-between; font-size:10px; color:#94a3b8; margin-bottom:4px;">
                         <span>Real</span><span>Esperado</span>
                     </div>
                     <div style="background:rgba(255,255,255,0.05); height:8px; border-radius:4px; overflow:hidden; position:relative;">
                         <div style="position:absolute; height:100%; width:${pctReal}%; background:${corBarra}; border-radius:4px; transition:0.5s;"></div>
                     </div>
-                    <div style="display:flex; justify-content:space-between; font-size:8px; color:#94a3b8; margin-top:2px;">
+                    <div style="display:flex; justify-content:space-between; font-size:10px; color:#94a3b8; margin-top:2px;">
                         <span>Real: ${real.toFixed(1)} L/h</span><span>Base: ${esperado.toFixed(1)} L/h</span>
                     </div>
                 </div>
@@ -3819,7 +3830,7 @@ function renderizarDiagnostico() {
 
         if (causas.length > 0) {
             htmlConsumo += `
-                <div style="font-size:9px; color:var(--warning); text-transform:uppercase; font-weight:800; margin-bottom:8px;">Possíveis Causas</div>
+                <div style="font-size:11px; color:var(--warning); text-transform:uppercase; font-weight:800; margin-bottom:8px;">Possíveis Causas</div>
                 ${causas.map(c => `
                     <div style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; margin-bottom:6px; background:rgba(234,179,8,0.05); border-radius:6px; border-left:3px solid var(--warning);">
                         <span style="font-size:12px;">${c.icon}</span>
@@ -4372,7 +4383,7 @@ function renderizarCopilotoLocal() {
         '<button class="btn-main" style="padding:7px 10px;font-size:10px;background:#334155;" onclick="registrarFeedbackCopiloto()"><i class="fas fa-paper-plane"></i> Enviar feedback</button>' +
         '<button class="btn-main" style="padding:7px 10px;font-size:10px;background:#1f2937;" onclick="copiarFeedbackCopiloto()"><i class="fas fa-copy"></i> Copiar feedback (JSON)</button>' +
         '</div>' +
-        '<div style="font-size:9px;color:#64748b;margin-top:6px;">' + carregarFeedbackCopiloto().length + ' registro(s) de feedback neste veiculo.</div>' +
+        '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">' + carregarFeedbackCopiloto().length + ' registro(s) de feedback neste veiculo.</div>' +
         '</div></div>';
 }
 
@@ -4755,13 +4766,13 @@ async function registrarAbastecimentoManual(prefill) {
             </div>
 
             <div style="margin-bottom:12px;">
-                <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Litros abastecidos *</label>
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Litros abastecidos *</label>
                 <input type="number" id="abast-litros" step="0.1" min="0" placeholder="Ex: 35.5"
                     style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:14px; margin-top:4px; box-sizing:border-box;">
             </div>
 
             <div style="margin-bottom:12px;">
-                <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Posto</label>
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Posto</label>
                 <input type="text" id="abast-posto" placeholder="Nome do posto" value="${escapeHtml(nomeDetectado)}"
                     list="abast-postos-list" autocomplete="off"
                     style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
@@ -4772,7 +4783,7 @@ async function registrarAbastecimentoManual(prefill) {
 
             ${postosProximos.length > 0 ? `
             <div style="margin-bottom:12px;">
-                <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">📍 Postos próximos</label>
+                <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">📍 Postos próximos</label>
                 <div style="max-height:120px; overflow-y:auto; margin-top:4px;">
                     ${postosProximos.slice(0, 5).map(p => `
                         <div onclick="document.getElementById('abast-posto').value = this.getAttribute('data-nome')"
@@ -4780,9 +4791,9 @@ async function registrarAbastecimentoManual(prefill) {
                             style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; border:1px solid rgba(255,255,255,0.05);">
                             <div>
                                 <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}</div>
-                                ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p.marca, true) : (p.marca ? `<div style="font-size:8px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:8px; color:#64748b;">Bandeira não informada</div>`)}
+                                ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p.marca, true) : (p.marca ? `<div style="font-size:10px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:10px; color:#94a3b8;">Bandeira não informada</div>`)}
                             </div>
-                            <div style="font-size:9px; color:var(--accent);">${Number(p.distancia) || 0}m</div>
+                            <div style="font-size:11px; color:var(--accent);">${Number(p.distancia) || 0}m</div>
                         </div>
                     `).join('')}
                 </div>
@@ -4790,18 +4801,18 @@ async function registrarAbastecimentoManual(prefill) {
 
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
                 <div>
-                    <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Preço/L (R$)</label>
+                    <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">Preço/L (R$)</label>
                     <input type="number" id="abast-preco" step="0.01" min="0" placeholder="Ex: 5.89" value="${(prefill && prefill.preco) ? Number(prefill.preco).toFixed(2) : ''}"
                         style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
                 </div>
                 <div>
-                    <label style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700;">KM atual</label>
+                    <label style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700;">KM atual</label>
                     <input type="number" id="abast-km" value="${kmAtual}"
                         style="width:100%; padding:10px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1); border-radius:8px; color:#fff; font-size:12px; margin-top:4px; box-sizing:border-box;">
                 </div>
             </div>
 
-            ${(typeof precoReferenciaAtualANP === 'function' && precoReferenciaAtualANP()) ? (() => { const r = precoReferenciaAtualANP(); return `<div style="font-size:9px; color:#64748b; margin:-6px 0 12px;">Referência ANP (${escapeHtml(r.ref.rotulo)}, ${formatarSemanaANP(r.ref.semana)}): média R$ ${r.media.toFixed(2).replace('.', ',')} (${r.min.toFixed(2).replace('.', ',')}–${r.max.toFixed(2).replace('.', ',')}). Ajuste para o preço real da bomba.</div>`; })() : ''}
+            ${(typeof precoReferenciaAtualANP === 'function' && precoReferenciaAtualANP()) ? (() => { const r = precoReferenciaAtualANP(); return `<div style="font-size:11px; color:#94a3b8; margin:-6px 0 12px;">Referência ANP (${escapeHtml(r.ref.rotulo)}, ${formatarSemanaANP(r.ref.semana)}): média R$ ${r.media.toFixed(2).replace('.', ',')} (${r.min.toFixed(2).replace('.', ',')}–${r.max.toFixed(2).replace('.', ',')}). Ajuste para o preço real da bomba.</div>`; })() : ''}
             <div id="abast-resultado" style="font-size:11px; color:#94a3b8; margin-bottom:12px; min-height:16px;"></div>
 
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
@@ -4809,7 +4820,7 @@ async function registrarAbastecimentoManual(prefill) {
                 <button class="btn-main" onclick="confirmarAbastecimento()" style="padding:10px;">Salvar</button>
             </div>
 
-            ${posicao ? `<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">📍 Localização detectada (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:8px; color:#666; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
+            ${posicao ? `<div style="font-size:10px; color:#666; margin-top:8px; text-align:center;">📍 Localização detectada (±${Math.round(posicao.precisao)}m)</div>` : '<div style="font-size:10px; color:#666; margin-top:8px; text-align:center;">⚠️ GPS não disponível</div>'}
         </div>
     `;
     document.body.appendChild(modal);
@@ -4990,7 +5001,18 @@ function calcularPerfilPostos() {
 
 let _baselineCombustivel = null;
 
+let _preBaseline = null, _preBaselineTs = 0;
+function _atualizarPreBaseline() {
+    const temp = (typeof getSensorValue==='function') ? getSensorValue('tempMotor') : null;
+    if (temp === null || temp < 70 || Date.now() - _preBaselineTs < 60000) return;
+    _preBaselineTs = Date.now();
+    const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
+    _preBaseline = { veiculoId: v ? v.id : null, fuelTrimSTFT: _snapVal('fuelTrimSTFT',2), fuelTrimLTFT: _snapVal('fuelTrimLTFT',2), consumo: _snapVal('consumoRealLh',2), nivelO2: _snapVal('nivelO2',3), pressaoMAP: _snapVal('pressaoMAP',0), pontoIgnicao: _snapVal('pontoIgnicao',1), timestamp: Date.now() };
+}
 function capturarBaselineCombustivel() {
+    // Baseline e do combustivel ANTERIOR: usa o snapshot rolante de antes
+    // do abastecimento, nao a leitura ja com combustivel novo.
+    if (_preBaseline) { _baselineCombustivel = _preBaseline; return; }
     if (modoSimulacao) { _baselineCombustivel = null; return; }
     const v = (typeof getVeiculoAtivo === 'function') ? getVeiculoAtivo() : null;
     _baselineCombustivel = {
@@ -5034,9 +5056,7 @@ function analisarQualidadeCombustivel() {
     const metricas = [
         { delta: deltaSTFT, peso: 0.35, fator: 10 },
         { delta: deltaLTFT, peso: 0.30, fator: 8 },
-        { delta: deltaO2, peso: 0.20, fator: 150 },
-        { delta: deltaConsumo, peso: 0.10, fator: 15 },
-        { delta: deltaPonto, peso: 0.15, fator: 6 }
+        { delta: deltaConsumo, peso: 0.10, fator: 15 }
     ].filter(m => m.delta !== null);
     if (metricas.length < 2) return null;
 
@@ -5065,9 +5085,7 @@ function analisarQualidadeCombustivel() {
         diagnostico = 'Desvio muito grande após o abastecimento. Evite esse posto e, se houver falhas, procure uma oficina.';
         nivel = 'critico';
     }
-    if (deltaPonto !== null && deltaPonto >= 5) {
-        diagnostico += ' Ponto de ignição recuou após o abastecimento — sinal típico de baixa octanagem.';
-    }
+
     if (oscilacaoO2 !== null && oscilacaoO2 < 3) {
         diagnostico += ' Sensor O₂ com oscilação baixa no período.';
     }
@@ -5102,7 +5120,7 @@ function renderizarQualidadeCombustivel() {
         return;
     }
 
-    let html = `<div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; margin-bottom:12px;">⛽ Análise de Qualidade do Combustível</div>`;
+    let html = `<div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; margin-bottom:12px;">⛽ Análise de Qualidade do Combustível</div>`;
 
     if (resultado) {
         const cor = resultado.nivel === 'ok' ? 'var(--success)' : resultado.nivel === 'alerta' ? 'var(--warning)' : 'var(--danger)';
@@ -5113,11 +5131,11 @@ function renderizarQualidadeCombustivel() {
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                     <div>
                         <div style="font-size:11px; font-weight:800; color:${cor};">Índice de Qualidade</div>
-                        <div style="font-size:9px; color:#94a3b8;">Análise em tempo real vs. baseline do abastecimento</div>
+                        <div style="font-size:11px; color:#94a3b8;">Análise em tempo real vs. baseline do abastecimento</div>
                     </div>
                     <div style="text-align:center;">
                         <div style="font-size:2rem; font-weight:900; color:${cor};">${resultado.indiceQualidade}</div>
-                        <div style="font-size:8px; color:#94a3b8;">/100</div>
+                        <div style="font-size:10px; color:#94a3b8;">/100</div>
                     </div>
                 </div>
                 <div style="height:6px; background:rgba(255,255,255,0.1); border-radius:3px; overflow:hidden; margin-bottom:8px;">
@@ -5132,10 +5150,10 @@ function renderizarQualidadeCombustivel() {
                     { label: 'Sensor O₂', score: resultado.scoreO2, delta: resultado.oscilacaoO2 === null ? '' : resultado.oscilacaoO2 + ' osc.' },
                     { label: 'Consumo', score: resultado.scoreConsumo, delta: '' }
                 ].map(item => {
-                    const c = item.score === null ? '#64748b' : item.score >= 80 ? 'var(--success)' : item.score >= 60 ? 'var(--warning)' : 'var(--danger)';
+                    const c = item.score === null ? '#94a3b8' : item.score >= 80 ? 'var(--success)' : item.score >= 60 ? 'var(--warning)' : 'var(--danger)';
                     return `
                         <div style="background:rgba(255,255,255,0.03); padding:8px; border-radius:6px; text-align:center; border-top:2px solid ${c};">
-                            <div style="font-size:8px; color:#94a3b8; text-transform:uppercase;">${item.label}</div>
+                            <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">${item.label}</div>
                             <div style="font-size:1rem; font-weight:800; color:${c};">${item.score === null ? '--' : item.score.toFixed(0)}</div>
                             ${item.delta ? `<div style="font-size:7px; color:#666;">Δ ${item.delta}</div>` : ''}
                         </div>
@@ -5146,16 +5164,16 @@ function renderizarQualidadeCombustivel() {
 
     if (postos.length > 0) {
         html += `
-            <div style="font-size:9px; color:#94a3b8; text-transform:uppercase; font-weight:700; margin-bottom:8px;">Ranking por Posto</div>`;
+            <div style="font-size:11px; color:#94a3b8; text-transform:uppercase; font-weight:700; margin-bottom:8px;">Ranking por Posto</div>`;
         postos.forEach(p => {
-            const cor = p.qualidade === null ? '#64748b' : p.qualidade >= 80 ? 'var(--success)' : p.qualidade >= 60 ? 'var(--warning)' : 'var(--danger)';
+            const cor = p.qualidade === null ? '#94a3b8' : p.qualidade >= 80 ? 'var(--success)' : p.qualidade >= 60 ? 'var(--warning)' : 'var(--danger)';
             const badge = p.melhorPosto ? '<span style="background:var(--success); color:#000; padding:2px 6px; border-radius:4px; font-size:7px; font-weight:800; margin-left:6px;">MELHOR</span>' : '';
             html += `
                 <div style="padding:10px; margin-bottom:6px; background:rgba(255,255,255,0.03); border-radius:8px; border-left:4px solid ${cor};">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <div>
                             <div style="font-size:11px; font-weight:700; color:#fff;">${escapeHtml(p.nome)}${badge}</div>
-                            <div style="font-size:8px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim ?? '--'}% — O₂ osc: ${p.mediaOscilacaoO2 ?? '--'} — MAP: ${p.mediaMAP ?? '--'} kPa</div>
+                            <div style="font-size:10px; color:#94a3b8;">${p.abastecimentos} abast. — LTFT: ±${p.mediaFuelTrim ?? '--'}% — O₂ osc: ${p.mediaOscilacaoO2 ?? '--'} — MAP: ${p.mediaMAP ?? '--'} kPa</div>
                         </div>
                         <div style="text-align:center;">
                             <div style="font-size:1.1rem; font-weight:900; color:${cor};">${p.qualidade ?? '--'}</div>
