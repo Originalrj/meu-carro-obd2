@@ -2154,7 +2154,7 @@ function promptEditarAbastecimento(index) {
                 style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.05);">
                 <div style="min-width:0;">
                     <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(s.nome)}${seloANPHtml(s, false)}</div>
-                    ${badgeBandeiraHtml(s.marca, true)}
+                    ${badgeBandeiraHtml(s, true)}
                     ${s.endereco ? `<div style="font-size:10px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(s.endereco)}</div>` : ''}
                 </div>
                 ${Number.isFinite(s.distPonto) ? `<div style="font-size:11px; color:var(--accent); white-space:nowrap;">${formatarDistancia(s.distPonto)}</div>` : ''}
@@ -4342,55 +4342,139 @@ function enderecoDoPosto(t) {
     return [via, bairro, cidade].filter(Boolean).join(' — ');
 }
 
-// Bandeiras conhecidas: cor + sigla para um "logo" simples, sem depender de imagem externa.
+// Identificação visual da bandeira do posto (marcador, lista, popup e
+// sugestões). Bandeiras principais usam o logotipo oficial embutido como
+// data URI em bandeiras-logos.js (carregado antes deste arquivo; sem
+// hotlink e sem arquivo binário solto), só para o usuário reconhecer o
+// posto — uso nominativo, sem afiliação/endosso; as marcas pertencem aos
+// respectivos donos (fontes e remoção fácil: assets/bandeiras/README.md).
+// Sem logo confiável (regionais, bandeira branca, desconhecida): selo
+// próprio, círculo colorido com sigla desenhado só com CSS.
+// REMOÇÃO A PEDIDO DE UMA EMPRESA: apagar a entrada da bandeira em
+// bandeiras-logos.js (e, se quiser, o campo `logo` dela abaixo); o selo de
+// sigla assume na hora, sem mexer em mais nada. Se bandeiras-logos.js não
+// carregar, idem: logo vira undefined e tudo cai para o selo.
+// `borda` é o anel externo (ex.: Shell vermelho com anel amarelo).
+const _logoBandeira = (chave) =>
+    (typeof BANDEIRAS_LOGOS !== 'undefined' ? BANDEIRAS_LOGOS[chave] : undefined);
 const BANDEIRAS_POSTOS = [
-    { chaves: ['ipiranga'], nome: 'Ipiranga', cor: '#0033a0', sigla: 'IPI' },
-    { chaves: ['shell'], nome: 'Shell', cor: '#d52b1e', sigla: 'SHELL' },
-    { chaves: ['petrobras', 'br mania', 'br gasoline', 'br '], nome: 'Petrobras/BR', cor: '#006c3b', sigla: 'BR' },
-    { chaves: ['ale'], nome: 'Ale', cor: '#0057b8', sigla: 'ALE' },
-    { chaves: ['raizen', 'raízen'], nome: 'Raízen', cor: '#7a1fa2', sigla: 'RAI' },
-    { chaves: ['texaco'], nome: 'Texaco', cor: '#111827', sigla: 'TEX' },
-    { chaves: ['esso', 'exxon'], nome: 'Esso/Exxon', cor: '#0066b2', sigla: 'ESSO' },
-    { chaves: ['gulf'], nome: 'Gulf', cor: '#0ea5e9', sigla: 'GULF' },
-    { chaves: ['total'], nome: 'Total', cor: '#dc2626', sigla: 'TOT' },
-    { chaves: ['mobil'], nome: 'Mobil', cor: '#1d4ed8', sigla: 'MOB' },
-    { chaves: ['pdvsa'], nome: 'PDVSA', cor: '#0f766e', sigla: 'PDV' },
-    { chaves: ['copec'], nome: 'Copec', cor: '#b91c1c', sigla: 'COP' },
-    { chaves: ['ypf'], nome: 'YPF', cor: '#2563eb', sigla: 'YPF' },
-    { chaves: ['primavera'], nome: 'Primavera', cor: '#65a30d', sigla: 'PRI' },
-    { chaves: ['frango assado'], nome: 'Frango Assado', cor: '#ea580c', sigla: 'FRG' },
-    { chaves: ['graal'], nome: 'Graal', cor: '#b45309', sigla: 'GRA' },
-    { chaves: ['localiza'], nome: 'Localiza', cor: '#ca8a04', sigla: 'LOC' },
-    { chaves: ['petrocampo'], nome: 'Petrocampo', cor: '#0891b2', sigla: 'PCP' }
+    { chaves: ['bandeira branca'], nome: 'Bandeira branca', sigla: 'BB', cor: '#6b7280', texto: '#fff', borda: '#e5e7eb', branca: true },
+    { chaves: ['vibra', 'petrobras', 'br'], nome: 'Petrobras BR', sigla: 'BR', logo: _logoBandeira('br'), cor: '#007a3d', texto: '#fff', borda: '#ffd200' },
+    { chaves: ['raizen', 'shell'], nome: 'Shell', sigla: 'SH', logo: _logoBandeira('shell'), cor: '#d22630', texto: '#fff', borda: '#ffcf00' },
+    { chaves: ['ipiranga'], nome: 'Ipiranga', sigla: 'IP', logo: _logoBandeira('ipiranga'), cor: '#003da5', texto: '#fff', borda: '#ffd200' },
+    { chaves: ['ale', 'alesat'], nome: 'Ale', sigla: 'ALE', logo: _logoBandeira('ale'), cor: '#d71920', texto: '#fff', borda: '#fff' },
+    { chaves: ['totalenergies', 'total'], nome: 'TotalEnergies', sigla: 'TOT', logo: _logoBandeira('totalenergies'), cor: '#e2001a', texto: '#fff', borda: '#004b8d' },
+    { chaves: ['texaco', 'chevron'], nome: 'Texaco', sigla: 'TEX', logo: _logoBandeira('texaco'), cor: '#111827', texto: '#fff', borda: '#d22630' },
+    { chaves: ['esso', 'exxon'], nome: 'Esso', sigla: 'ESSO', logo: _logoBandeira('esso'), cor: '#0057b8', texto: '#fff', borda: '#d22630' },
+    { chaves: ['mobil'], nome: 'Mobil', sigla: 'MOB', logo: _logoBandeira('mobil'), cor: '#0057b8', texto: '#fff', borda: '#d22630' },
+    { chaves: ['gulf'], nome: 'Gulf', sigla: 'GULF', logo: _logoBandeira('gulf'), cor: '#f26522', texto: '#002d62', borda: '#002d62' },
+    { chaves: ['petronas'], nome: 'Petronas', sigla: 'PTN', logo: _logoBandeira('petronas'), cor: '#00a19a', texto: '#fff', borda: '#fff' },
+    { chaves: ['bp'], nome: 'BP', sigla: 'BP', cor: '#007a33', texto: '#fff', borda: '#ffd200' },
+    // Distribuidoras regionais comuns no registro da ANP.
+    { chaves: ['charrua'], nome: 'Charrua', sigla: 'CHA', cor: '#b45309', texto: '#fff', borda: '#fff' },
+    { chaves: ['ciapetro'], nome: 'Ciapetro', sigla: 'CIA', cor: '#0e7490', texto: '#fff', borda: '#fff' },
+    { chaves: ['royal fic', 'fic'], nome: 'Royal FIC', sigla: 'FIC', cor: '#1e3a8a', texto: '#fff', borda: '#f59e0b' },
+    { chaves: ['larco'], nome: 'Larco', sigla: 'LAR', cor: '#15803d', texto: '#fff', borda: '#fff' },
+    { chaves: ['petrobahia'], nome: 'Petrobahia', sigla: 'PBH', cor: '#0369a1', texto: '#fff', borda: '#facc15' },
+    { chaves: ['dislub'], nome: 'Dislub', sigla: 'DIS', cor: '#7c2d12', texto: '#fff', borda: '#fdba74' },
+    { chaves: ['setta'], nome: 'Setta', sigla: 'SET', cor: '#be123c', texto: '#fff', borda: '#fff' },
+    { chaves: ['rodoil'], nome: 'Rodoil', sigla: 'ROD', cor: '#334155', texto: '#fff', borda: '#f97316' },
+    { chaves: ['sim'], nome: 'SIM', sigla: 'SIM', cor: '#065f46', texto: '#fff', borda: '#a7f3d0' },
+    { chaves: ['taurus'], nome: 'Taurus', sigla: 'TAU', cor: '#581c87', texto: '#fff', borda: '#e9d5ff' },
+    { chaves: ['petrovia'], nome: 'Petrovia', sigla: 'PV', cor: '#9a3412', texto: '#fff', borda: '#fff' },
+    { chaves: ['maxsul'], nome: 'Maxsul', sigla: 'MAX', cor: '#155e75', texto: '#fff', borda: '#67e8f9' },
+    { chaves: ['megapetro'], nome: 'Megapetro', sigla: 'MGP', cor: '#713f12', texto: '#fff', borda: '#fde68a' },
+    { chaves: ['petronac'], nome: 'Petronac', sigla: 'PNC', cor: '#831843', texto: '#fff', borda: '#fbcfe8' },
+    { chaves: ['ruff'], nome: 'Ruff', sigla: 'RUF', cor: '#3f6212', texto: '#fff', borda: '#d9f99d' },
+    { chaves: ['fan'], nome: 'Fan', sigla: 'FAN', cor: '#0f766e', texto: '#fff', borda: '#99f6e4' },
+    { chaves: ['gol'], nome: 'Gol', sigla: 'GOL', cor: '#c2410c', texto: '#fff', borda: '#fff' },
+    { chaves: ['arco'], nome: 'Arco', sigla: 'ARC', cor: '#1d4ed8', texto: '#fff', borda: '#bfdbfe' },
+    // Redes de estrada/loja que aparecem como marca no mapa.
+    { chaves: ['primavera'], nome: 'Primavera', sigla: 'PRI', cor: '#65a30d', texto: '#fff', borda: '#ecfccb' },
+    { chaves: ['frango assado'], nome: 'Frango Assado', sigla: 'FRG', cor: '#ea580c', texto: '#fff', borda: '#ffedd5' },
+    { chaves: ['graal'], nome: 'Graal', sigla: 'GRA', cor: '#b45309', texto: '#fff', borda: '#fde68a' },
+    { chaves: ['petrocampo'], nome: 'Petrocampo', sigla: 'PCP', cor: '#0891b2', texto: '#fff', borda: '#cffafe' }
 ];
 
-function bandeiraPostoInfo(marca) {
-    const txt = String(marca || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const tokens = new Set(txt.split(/[^a-z0-9]+/).filter(Boolean));
-    for (const b of BANDEIRAS_POSTOS) {
-        if (b.chaves.some(k => k.includes(' ') ? txt.includes(k.trim()) : tokens.has(k))) return b;
+// Aceita a marca solta, (marca, distribuidoraANP) ou o posto inteiro
+// ({ marca, anpBandeira }). A distribuidora da ANP importa porque
+// "BANDEIRA BRANCA" vira marca '' na exibição, mas o selo é o cinza "BB".
+function bandeiraPostoInfo(marca, anpBandeira) {
+    let nomeMarca = marca;
+    let distribuidora = anpBandeira;
+    if (marca && typeof marca === 'object') {
+        nomeMarca = marca.marca || marca.bandeira || '';
+        distribuidora = marca.anpBandeira || distribuidora;
     }
+    const candidatos = [nomeMarca, distribuidora].filter(v => String(v || '').trim());
+    for (const candidato of candidatos) {
+        const txt = String(candidato).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const tokens = new Set(txt.split(/[^a-z0-9]+/).filter(Boolean));
+        for (const b of BANDEIRAS_POSTOS) {
+            if (b.chaves.some(k => k.includes(' ') ? txt.includes(k) : tokens.has(k))) {
+                return { ...b, conhecida: true, rotulo: 'Bandeira: ' + b.nome };
+            }
+        }
+    }
+    const limpa = String(nomeMarca || '').trim();
+    if (!limpa) {
+        return {
+            nome: '', sigla: '', cor: '#475569', texto: '#e2e8f0', borda: '#94a3b8',
+            conhecida: false, branca: false, rotulo: 'Bandeira não informada'
+        };
+    }
+    // Desconhecida: neutro, com as iniciais (ex.: "Rede Sol" -> "RS").
+    const palavras = limpa.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const sigla = (palavras.length > 1
+        ? palavras.slice(0, 2).map(w => w[0]).join('')
+        : limpa.slice(0, 2)).toUpperCase();
     return {
-        nome: String(marca || ''),
-        cor: '#0a7c8a',
-        sigla: (String(marca || '').trim().slice(0, 3).toUpperCase() || 'GAS')
+        nome: limpa, sigla, cor: '#475569', texto: '#fff', borda: '#cbd5e1',
+        conhecida: false, branca: false, rotulo: 'Bandeira: ' + limpa
     };
 }
 
-function badgeBandeiraHtml(marca, compacto) {
-    if (!marca) {
-        return compacto
-            ? `<div style="font-size:11px; color:#94a3b8; margin-top:2px;">Bandeira: não informada no mapa</div>`
-            : `<div style="font-size:10px; color:#595959; margin-top:3px;">Bandeira: não informada no mapa</div>`;
-    }
+// Se o logo faltar/falhar ao decodificar, troca a pílula pelo selo de sigla.
+function logoBandeiraErro(img) {
+    const pai = img && img.parentNode;
+    if (!pai) return;
+    pai.outerHTML = seloBandeiraHtml(
+        pai.getAttribute('data-bandeira') || '',
+        Number(pai.getAttribute('data-tamanho')) || 30,
+        { semLogo: true });
+}
+
+// Selo da bandeira: com logo, pílula branca (largura ~1,55x a altura, para
+// caber logotipo largo ou símbolo); sem logo, círculo colorido com sigla;
+// sem bandeira nenhuma, bomba genérica em cinza neutro.
+function seloBandeiraHtml(marca, tamanho, opcoes) {
     const b = bandeiraPostoInfo(marca);
-    const size = compacto
-        ? 'font-size:11px; padding:2px 7px;'
-        : 'font-size:11px; padding:3px 10px;';
-    const letter = compacto ? 'font-size:10px' : 'font-size:11px';
-    return `<span style="display:inline-flex; align-items:center; gap:5px; margin-top:3px; border-radius:999px; ${size} background:${b.cor}1f; border:1px solid ${b.cor}66; color:${b.cor}; font-weight:700; max-width:100%;">
-        <span style="display:inline-flex; align-items:center; justify-content:center; min-width:14px; padding:1px 3px; border-radius:4px; background:${b.cor}; color:#fff; ${letter}; letter-spacing:.3px;">${escapeHtml(b.sigla)}</span>
-        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${compacto ? escapeHtml(marca) : 'Bandeira: ' + escapeHtml(marca)}</span>
+    const px = Number(tamanho) > 0 ? Number(tamanho) : 30;
+    if (b.logo && !(opcoes && opcoes.semLogo)) {
+        const largura = Math.round(px * 1.55);
+        return `<span role="img" aria-label="${escapeHtml(b.rotulo)}" title="${escapeHtml(b.rotulo)}" data-bandeira="${escapeHtml(b.nome)}" data-tamanho="${px}" style="display:inline-flex; align-items:center; justify-content:center; flex:0 0 ${largura}px; width:${largura}px; height:${px}px; border-radius:999px; background:#fff; border:2px solid ${b.borda}; box-shadow:0 1px 4px rgba(0,0,0,0.35); box-sizing:border-box; overflow:hidden; padding:2px 5px;"><img src="${escapeHtml(b.logo)}" alt="" aria-hidden="true" draggable="false" decoding="async" onerror="logoBandeiraErro(this)" style="max-width:100%; max-height:100%; object-fit:contain; display:block;"></span>`;
+    }
+    const fonte = Math.max(7, Math.round(px * (b.sigla.length <= 2 ? 0.4 : b.sigla.length === 3 ? 0.32 : 0.25)));
+    const conteudo = b.sigla
+        ? `<span aria-hidden="true" style="font-size:${fonte}px; font-weight:800; letter-spacing:.2px; line-height:1;">${escapeHtml(b.sigla)}</span>`
+        : `<i aria-hidden="true" class="fas fa-gas-pump" style="font-size:${Math.round(px * 0.42)}px;"></i>`;
+    return `<span role="img" aria-label="${escapeHtml(b.rotulo)}" title="${escapeHtml(b.rotulo)}" style="display:inline-flex; align-items:center; justify-content:center; flex:0 0 ${px}px; width:${px}px; height:${px}px; border-radius:50%; background:${b.cor}; color:${b.texto}; border:2px solid ${b.borda}; box-shadow:0 1px 4px rgba(0,0,0,0.35); box-sizing:border-box; overflow:hidden;">${conteudo}</span>`;
+}
+
+// Pílula com selo pequeno + nome da bandeira. `opcoes.selo === false`
+// quando o selo grande já está ao lado (lista/popup), para não duplicar.
+function badgeBandeiraHtml(marca, compacto, opcoes) {
+    const b = bandeiraPostoInfo(marca);
+    const comSelo = !(opcoes && opcoes.selo === false);
+    if (!b.nome) {
+        const texto = compacto ? 'Bandeira não informada' : 'Bandeira: não informada no mapa';
+        return `<span style="display:inline-flex; align-items:center; gap:5px; margin-top:3px; font-size:${compacto ? 11 : 10}px; color:${compacto ? '#94a3b8' : '#595959'};">${comSelo ? seloBandeiraHtml(marca, 18) : ''}<span>${texto}</span></span>`;
+    }
+    const rotulo = compacto ? b.nome : 'Bandeira: ' + b.nome;
+    return `<span style="display:inline-flex; align-items:center; gap:5px; margin-top:3px; border-radius:999px; padding:${compacto ? '2px 8px 2px 2px' : '3px 10px 3px 3px'}; background:${b.cor}1f; border:1px solid ${b.cor}66; color:${compacto ? '#e2e8f0' : '#333'}; font-size:11px; font-weight:700; max-width:100%; box-sizing:border-box;">
+        ${comSelo ? seloBandeiraHtml(marca, compacto ? 18 : 20) : ''}
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(rotulo)}</span>
     </span>`;
 }
 
@@ -5107,28 +5191,30 @@ function posicionarUsuario(lat, lng) {
 }
 
 function desenharMarcadorPosto(p) {
-    const infoBandeira = bandeiraPostoInfo(p && p.marca);
-    const temBandeira = !!(p && p.marca);
-    const bg = temBandeira ? infoBandeira.cor : 'var(--accent)';
-    const fg = temBandeira ? '#fff' : '#062a2e';
-    const conteudo = temBandeira
-        ? `<span style="font-size:10px; font-weight:800; letter-spacing:.2px;">${escapeHtml(infoBandeira.sigla)}</span>`
-        : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:11px;"></i>`;
+    const infoBandeira = bandeiraPostoInfo(p);
+    const larguraMarcador = infoBandeira.logo ? 50 : 32;
     const icon = L.divIcon({
         className: '',
-        html: `<div title="${escapeHtml((p && p.marca) || 'Posto')}" style="background:${bg}; width:26px; height:26px; border-radius:50%; border:2px solid #fff; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,0.35);">${conteudo}</div>`,
-        iconSize: [26, 26],
-        iconAnchor: [13, 13]
+        html: seloBandeiraHtml(p, 32),
+        iconSize: [larguraMarcador, 32],
+        iconAnchor: [larguraMarcador / 2, 16]
     });
-    const m = L.marker([p.lat, p.lng], { icon, zIndexOffset: 200 });
+    const m = L.marker([p.lat, p.lng], {
+        icon, zIndexOffset: 200,
+        title: `${(p && p.nome) || 'Posto'} — ${infoBandeira.rotulo}`,
+        alt: `${(p && p.nome) || 'Posto'} — ${infoBandeira.rotulo}`
+    });
     const idxPosto = (typeof postosProximos !== 'undefined' && Array.isArray(postosProximos)) ? postosProximos.indexOf(p) : -1;
     const precoLocal = ultimoPrecoRegistradoPosto(p);
     const precoHtml = precoLocal
         ? `<div style="font-size:10px; color:#166534; margin-top:7px; padding:5px 7px; background:rgba(22,101,52,0.08); border-radius:6px;"><i class="fas fa-tag" style="font-size:10px;"></i> <strong>${precoLocal.tipo === 'bandeira' ? 'Preço da bandeira (seu registro)' : 'Seu último preço neste posto'}:</strong> ${formatarPrecoPosto(precoLocal)}</div>`
         : `<div style="font-size:10px; color:#595959; margin-top:7px;">Sem preço seu neste posto. ${idxPosto >= 0 ? `<a href="#" onclick="event.preventDefault(); registrarPrecoPostoRapido(${idxPosto})" style="color:#0a7c8a; font-weight:700;">Registrar preço</a>` : ''}</div>`;
     m.bindPopup(`<div style="font-family:sans-serif; min-width:190px;">
-        <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}${seloANPHtml(p, true)}</div>
-        ${badgeBandeiraHtml(p.marca, false)}
+        <div style="display:flex; align-items:center; gap:8px;">
+            ${seloBandeiraHtml(p, 34)}
+            <div style="font-weight:700; font-size:13px; color:#111;">${escapeHtml(p.nome)}${seloANPHtml(p, true)}</div>
+        </div>
+        ${badgeBandeiraHtml(p, false, { selo: false })}
         ${p.endereco ? `<div style="font-size:10px; color:#595959; margin-top:4px;">${escapeHtml(p.endereco)}</div>` : ''}
         ${p.anpConfirmado && p.anpNome ? `<div style="font-size:10px; color:#595959; margin-top:2px;">Registro ANP: ${escapeHtml(p.anpNome)}${p.anpBandeira ? ' · distribuidora ' + escapeHtml(p.anpBandeira) : ''}</div>` : ''}
         ${Array.isArray(p.produtos) && p.produtos.length ? `<div style="font-size:10px; color:#595959; margin-top:2px;">Produtos (ANP): ${escapeHtml(p.produtos.join(', '))}</div>` : ''}
@@ -5201,21 +5287,12 @@ function renderizarListaPostos(postos) {
             ${top.map((p, i) => {
                 const precoLocal = ultimoPrecoRegistradoPosto(p);
                 const precoTxt = precoLocal ? formatarPrecoPosto(precoLocal) : '';
-                const infoBandeira = bandeiraPostoInfo(p && p.marca);
-                const bg = (p && p.marca) ? infoBandeira.cor : 'rgba(0,242,255,0.12)';
-                const border = (p && p.marca) ? infoBandeira.cor : 'rgba(0,242,255,0.3)';
-                const fg = (p && p.marca) ? '#fff' : 'var(--accent)';
-                const logo = (p && p.marca)
-                    ? `<span style="font-size:10px; font-weight:800;">${escapeHtml(infoBandeira.sigla)}</span>`
-                    : `<i class="fas fa-gas-pump" style="color:${fg}; font-size:10px;"></i>`;
                 return `
                 <div onclick="focarPosto(${i})" style="display:flex; align-items:flex-start; gap:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 10px; cursor:pointer;">
-                    <div style="width:30px; height:30px; flex:0 0 30px; border-radius:50%; background:${bg}; border:1px solid ${border}; display:flex; align-items:center; justify-content:center; margin-top:2px; color:${fg};">
-                        ${logo}
-                    </div>
+                    <div style="margin-top:2px;">${seloBandeiraHtml(p, 34)}</div>
                     <div style="flex:1; min-width:0;">
                         <div style="font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.nome)}${seloANPHtml(p, false)}</div>
-                        ${badgeBandeiraHtml(p.marca, true)}
+                        ${badgeBandeiraHtml(p, true, { selo: false })}
                         <div style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.endereco || 'Endereço não informado no mapa')}</div>
                         ${Array.isArray(p.produtos) && p.produtos.length ? `<div style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${escapeHtml(p.produtos.join(' · '))}</div>` : ''}
                         ${precoTxt
@@ -5228,7 +5305,7 @@ function renderizarListaPostos(postos) {
                 </div>`; }).join('')}
         </div>
         ${postos.length > top.length ? `<div style="font-size:11px; color:#94a3b8; text-align:center; margin-top:6px;">+${postos.length - top.length} postos no mapa</div>` : ''}
-        <div style="font-size:10px; color:#94a3b8; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API) + registro de revendedores da ANP. ✓ ANP = posto confirmado no registro oficial do município; ponto sem nome no mapa e sem registro na ANP não é exibido. Bandeira conforme o mapa ou a distribuidora registrada na ANP. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
+        <div style="font-size:10px; color:#94a3b8; text-align:center; margin-top:8px; line-height:1.4;">Dados © OpenStreetMap (Overpass API) + registro de revendedores da ANP. ✓ ANP = posto confirmado no registro oficial do município; ponto sem nome no mapa e sem registro na ANP não é exibido. Bandeira conforme o mapa ou a distribuidora registrada na ANP. Logotipos das bandeiras pertencem aos respectivos donos e são exibidos só para identificar os postos, sem afiliação ou endosso. Preços em tempo real por posto não têm API pública gratuita; o app mostra o último preço registrado por você.</div>`;
 }
 
 function desenharPostos(lista) {

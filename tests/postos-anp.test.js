@@ -37,10 +37,15 @@ function carregarUI(opcoes) {
     ctx.window = ctx;
     ctx.globalThis = ctx;
     vm.createContext(ctx);
+    // Mesma ordem do index.html: bandeiras-logos.js (data URIs) antes de ui.js.
+    vm.runInContext(
+        fs.readFileSync(path.join(__dirname, '..', 'bandeiras-logos.js'), 'utf8'),
+        ctx, { filename: 'bandeiras-logos.js' });
     const codigo = fs.readFileSync(path.join(__dirname, '..', 'ui.js'), 'utf8');
     vm.runInContext(codigo +
         '\n;globalThis.__setPostosProximos = (v) => { postosProximos = v; };' +
-        '\n;globalThis.__UF_POR_ESTADO = UF_POR_ESTADO;',
+        '\n;globalThis.__UF_POR_ESTADO = UF_POR_ESTADO;' +
+        '\n;globalThis.__BANDEIRAS_LOGOS = BANDEIRAS_LOGOS;',
         ctx, { filename: 'ui.js' });
     return ctx;
 }
@@ -255,4 +260,153 @@ test('bandeiraANPExibicao e UF_POR_ESTADO', () => {
     assert.equal(c.bandeiraANPExibicao('IPIRANGA'), 'Ipiranga');
     assert.equal(c.__UF_POR_ESTADO['SAO PAULO'], 'SP');
     assert.equal(Object.keys(c.__UF_POR_ESTADO).length, 27);
+});
+
+test('bandeiraPostoInfo: mapeamento bandeira -> logo/selo (ANP e OSM)', () => {
+    const c = carregarUI();
+    const casos = [
+        // [entrada, nome, sigla, chave do logo em BANDEIRAS_LOGOS ou null]
+        ['VIBRA', 'Petrobras BR', 'BR', 'br'],
+        ['Petrobras', 'Petrobras BR', 'BR', 'br'],
+        ['BR', 'Petrobras BR', 'BR', 'br'],
+        ['RAIZEN', 'Shell', 'SH', 'shell'],
+        ['Shell', 'Shell', 'SH', 'shell'],
+        ['IPIRANGA', 'Ipiranga', 'IP', 'ipiranga'],
+        ['ALE', 'Ale', 'ALE', 'ale'],
+        ['AleSat', 'Ale', 'ALE', 'ale'],
+        ['TOTALENERGIES', 'TotalEnergies', 'TOT', 'totalenergies'],
+        ['Total', 'TotalEnergies', 'TOT', 'totalenergies'],
+        ['TEXACO', 'Texaco', 'TEX', 'texaco'],
+        ['ESSO', 'Esso', 'ESSO', 'esso'],
+        ['MOBIL', 'Mobil', 'MOB', 'mobil'],
+        ['GULF', 'Gulf', 'GULF', 'gulf'],
+        ['PETRONAS', 'Petronas', 'PTN', 'petronas'],
+        // Regionais comuns da ANP: sem logo confiável, selo de sigla.
+        ['CHARRUA', 'Charrua', 'CHA', null],
+        ['CIAPETRO', 'Ciapetro', 'CIA', null],
+        ['LARCO', 'Larco', 'LAR', null],
+        ['RODOIL', 'Rodoil', 'ROD', null]
+    ];
+    for (const [entrada, nome, sigla, logo] of casos) {
+        const info = c.bandeiraPostoInfo(entrada);
+        assert.equal(info.nome, nome, entrada);
+        assert.equal(info.sigla, sigla, entrada);
+        assert.equal(info.rotulo, 'Bandeira: ' + nome, entrada);
+        if (logo) {
+            // Logo embutido: data URI PNG de BANDEIRAS_LOGOS, sem hotlink
+            // nem arquivo solto; decodifica como PNG de no maximo 200 px.
+            assert.equal(info.logo, c.__BANDEIRAS_LOGOS[logo], entrada);
+            assert.match(info.logo, /^data:image\/png;base64,[A-Za-z0-9+/=]+$/, entrada);
+            assert.doesNotMatch(info.logo, /https?:\/\/|assets\//, entrada);
+            const png = Buffer.from(info.logo.split(',')[1], 'base64');
+            assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], entrada);
+            assert.ok(png.readUInt32BE(16) <= 200, entrada + ': largura <= 200px');
+        } else {
+            assert.equal(info.logo, undefined, entrada);
+        }
+    }
+    // Cores que remetem à bandeira (fallback e anel da pílula).
+    assert.equal(c.bandeiraPostoInfo('Shell').cor, '#d22630');
+    assert.equal(c.bandeiraPostoInfo('Shell').borda, '#ffcf00');
+    assert.equal(c.bandeiraPostoInfo('Ipiranga').cor, '#003da5');
+    assert.equal(c.bandeiraPostoInfo('Ale').cor, '#d71920');
+    assert.equal(c.bandeiraPostoInfo('Vibra').cor, '#007a3d');
+    // "Vale" não é Ale (match por token, não substring).
+    assert.equal(c.bandeiraPostoInfo('Vale Verde').nome, 'Vale Verde');
+});
+
+test('bandeiraPostoInfo: branca, desconhecida e vazia sempre selo', () => {
+    const c = carregarUI();
+    const branca = c.bandeiraPostoInfo({ marca: '', anpBandeira: 'BANDEIRA BRANCA' });
+    assert.equal(branca.nome, 'Bandeira branca');
+    assert.equal(branca.sigla, 'BB');
+    assert.equal(branca.logo, undefined);
+    assert.match(c.seloBandeiraHtml({ marca: '', anpBandeira: 'BANDEIRA BRANCA' }, 32), /BB/);
+    assert.match(c.badgeBandeiraHtml({ marca: '', anpBandeira: 'BANDEIRA BRANCA' }, true), /Bandeira branca/);
+
+    const desconhecida = c.bandeiraPostoInfo('Rede Sol');
+    assert.equal(desconhecida.sigla, 'RS');
+    assert.equal(desconhecida.logo, undefined);
+    assert.equal(desconhecida.cor, '#475569'); // neutro
+
+    const vazia = c.bandeiraPostoInfo('');
+    assert.equal(vazia.nome, '');
+    assert.equal(vazia.rotulo, 'Bandeira não informada');
+    assert.match(c.seloBandeiraHtml('', 32), /fa-gas-pump/);
+    assert.match(c.badgeBandeiraHtml('', true), /Bandeira não informada/);
+});
+
+test('seloBandeiraHtml: logo embutido (data URI) acessível, sem hotlink; fallback de sigla', () => {
+    const c = carregarUI();
+    const comLogo = c.seloBandeiraHtml('Shell', 32);
+    assert.match(comLogo, /<img src="data:image\/png;base64,/);
+    assert.match(comLogo, /role="img" aria-label="Bandeira: Shell"/);
+    assert.doesNotMatch(comLogo, /https?:\/\//);
+    assert.doesNotMatch(comLogo, /assets\/bandeiras/);
+    assert.match(comLogo, /onerror="logoBandeiraErro\(this\)"/);
+    // Fallback (remoção do logo ou erro de carga): círculo com sigla.
+    const semLogo = c.seloBandeiraHtml('Shell', 32, { semLogo: true });
+    assert.doesNotMatch(semLogo, /<img/);
+    assert.match(semLogo, />SH</);
+    assert.match(semLogo, /background:#d22630/);
+    // logoBandeiraErro troca a pílula pelo selo.
+    const pai = {
+        outerHTML: '',
+        getAttribute: (k) => (k === 'data-bandeira' ? 'Shell' : '32')
+    };
+    c.logoBandeiraErro({ parentNode: pai });
+    assert.match(pai.outerHTML, />SH</);
+    assert.doesNotMatch(pai.outerHTML, /<img/);
+});
+
+test('marcador, popup e lista usam logo/selo e mantêm o ✓ ANP', () => {
+    const c = carregarUI();
+    const posto = {
+        nome: 'Posto Central', marca: 'Shell', anpBandeira: 'RAIZEN',
+        lat: ORIGEM.lat, lng: ORIGEM.lng, endereco: 'Rua A, 1', horario: '',
+        dist: 120, anpConfirmado: true, anpNome: 'Auto Posto Central', produtos: []
+    };
+    c.__setPostosProximos([posto]);
+    let icone = null; let popup = ''; let opcoesMarcador = null;
+    c.L = {
+        divIcon: (o) => { icone = o; return o; },
+        marker: (latlng, o) => {
+            opcoesMarcador = o;
+            return { bindPopup: (h) => { popup = h; }, addTo() { return this; } };
+        }
+    };
+    c.desenharMarcadorPosto(posto);
+    assert.match(icone.html, /data:image\/png;base64,/);
+    assert.deepEqual([...icone.iconSize], [50, 32]);
+    assert.match(opcoesMarcador.title, /Bandeira: Shell/);
+    assert.match(popup, /data:image\/png;base64,/);
+    assert.doesNotMatch(popup, /assets\/bandeiras/);
+    assert.match(popup, /✓ ANP/);
+    assert.match(popup, /Bandeira: Shell/);
+
+    const el = { innerHTML: '', classList: { toggle() {}, add() {}, remove() {} }, style: {} };
+    c.document.getElementById = (id) => (id === 'postos-info' ? el : null);
+    c.renderizarListaPostos([posto, { ...posto, nome: 'Posto Sem Bandeira', marca: '', anpBandeira: 'BANDEIRA BRANCA' }]);
+    assert.match(el.innerHTML, /data:image\/png;base64,/);
+    assert.doesNotMatch(el.innerHTML, /assets\/bandeiras/);
+    assert.match(el.innerHTML, />BB</);
+    assert.match(el.innerHTML, /✓ ANP/);
+    assert.match(el.innerHTML, /pertencem aos respectivos donos/);
+});
+
+test('service-worker v82 precacheia bandeiras-logos.js (sem PNG solto)', () => {
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'service-worker.js'), 'utf8');
+    assert.match(sw, /autogestaox-v82/);
+    assert.match(sw, /'\.\/bandeiras-logos\.js'/);
+    assert.doesNotMatch(sw, /assets\/bandeiras\/\w+\.png/);
+    // Os 10 logos estao no JS embutido, todos data URI (nada de hotlink).
+    const logos = fs.readFileSync(path.join(__dirname, '..', 'bandeiras-logos.js'), 'utf8');
+    for (const chave of ['br', 'shell', 'ipiranga', 'ale', 'totalenergies', 'texaco', 'esso', 'mobil', 'gulf', 'petronas']) {
+        assert.match(logos, new RegExp(`^    ${chave}: 'data:image/png;base64,`, 'm'), chave);
+    }
+    assert.doesNotMatch(logos, /https?:\/\//);
+    // index.html carrega bandeiras-logos.js antes de ui.js.
+    const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    assert.ok(html.indexOf('src="bandeiras-logos.js"') > -1);
+    assert.ok(html.indexOf('src="bandeiras-logos.js"') < html.indexOf('src="ui.js"'));
 });

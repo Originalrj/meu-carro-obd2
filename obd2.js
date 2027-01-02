@@ -5630,7 +5630,7 @@ async function registrarAbastecimentoManual(prefill) {
                             style="padding:8px; margin-bottom:4px; background:rgba(255,255,255,0.03); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid rgba(255,255,255,0.05);">
                             <div style="min-width:0;">
                                 <div style="font-size:11px; font-weight:600; color:#fff;">${escapeHtml(p.nome)}${(typeof seloANPHtml === 'function') ? seloANPHtml(p, false) : ''}</div>
-                                ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p.marca, true) : (p.marca ? `<div style="font-size:10px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:10px; color:#94a3b8;">Bandeira não informada</div>`)}
+                                ${(typeof badgeBandeiraHtml === 'function') ? badgeBandeiraHtml(p, true) : (p.marca ? `<div style="font-size:10px; color:#67e8f9;">Bandeira: ${escapeHtml(p.marca)}</div>` : `<div style="font-size:10px; color:#94a3b8;">Bandeira não informada</div>`)}
                                 ${p.endereco ? `<div style="font-size:10px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.endereco)}</div>` : ''}
                             </div>
                             <div style="font-size:11px; color:var(--accent); white-space:nowrap;">${(typeof formatarDistancia === 'function' && Number.isFinite(p.distPonto)) ? formatarDistancia(p.distPonto) : (Number(p.distPonto) || 0) + 'm'}</div>

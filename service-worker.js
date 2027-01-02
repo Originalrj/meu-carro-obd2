@@ -1,4 +1,4 @@
-const CACHE_NAME = 'autogestaox-v80';
+const CACHE_NAME = 'autogestaox-v82';
 // Cache separado do leitor de notas (Tesseract): sobrevive às trocas de
 // versão do app, para não baixar vários MB de novo a cada atualização.
 const CACHE_OCR = 'autogestaox-ocr-v1';
@@ -19,6 +19,7 @@ const APP_ASSETS = [
     './extras.js',
     './anomaly-db.js',
     './obd2.js',
+    './bandeiras-logos.js',
     './ui.js',
     './nota-foto.js',
     './telemetria.js',
